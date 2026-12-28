@@ -1,0 +1,755 @@
+import type { DetectiveCaseData, MapHotspotDef, MapKeySpotDef, MapRoomDef } from '../../shared/types';
+import { MAP_HEIGHT, MAP_WIDTH, ROOM_SPECS } from '../../shared/mapCollision';
+
+function makeSixRoomLayout(
+  roomNames: [string, string, string, string, string, string],
+  colors: [string, string, string, string, string, string],
+  crimeSceneIndex: number,
+  extraProps: (roomId: string, idx: number) => MapRoomDef['props'],
+): MapRoomDef[] {
+  return ROOM_SPECS.map((s, idx) => ({
+    ...s,
+    name: roomNames[idx],
+    floorColor: colors[idx],
+    isCrimeScene: idx === crimeSceneIndex,
+    props: extraProps(s.id, idx),
+  }));
+}
+
+function makeStandardHotspots(labels: Array<{ label: string; icon: MapHotspotDef['icon'] }>): MapHotspotDef[] {
+  const coords: Array<{ roomId: string; x: number; y: number }> = [
+    { roomId: 'r1', x: 185, y: 185 },
+    { roomId: 'r1', x: 455, y: 405 },
+    { roomId: 'r2', x: 785, y: 205 },
+    { roomId: 'r2', x: 1035, y: 405 },
+    { roomId: 'r3', x: 1385, y: 185 },
+    { roomId: 'r3', x: 1625, y: 430 },
+    { roomId: 'r4', x: 180, y: 785 },
+    { roomId: 'r4', x: 445, y: 1015 },
+    { roomId: 'r5', x: 770, y: 990 },
+    { roomId: 'r5', x: 1055, y: 765 },
+    { roomId: 'r6', x: 1365, y: 790 },
+    { roomId: 'r6', x: 1625, y: 1015 },
+    { roomId: 'r1', x: 300, y: 455 },
+    { roomId: 'r2', x: 900, y: 155 },
+    { roomId: 'r3', x: 1495, y: 315 },
+    { roomId: 'r4', x: 315, y: 905 },
+    { roomId: 'r5', x: 900, y: 1065 },
+    { roomId: 'r6', x: 1495, y: 905 },
+  ];
+  return coords.map((c, idx) => ({
+    id: `hs_${idx + 1}`,
+    roomId: c.roomId,
+    x: c.x,
+    y: c.y,
+    label: labels[idx % labels.length].label,
+    icon: labels[idx % labels.length].icon,
+  }));
+}
+
+/**
+ * 12 searchable hiding spots spread across the 6 rooms (2 per room).
+ * Server secretly places keys inside 6 of them so players must really search!
+ */
+function makeTwelveSearchSpots(
+  labels: [
+    string, string, string, string, string, string,
+    string, string, string, string, string, string,
+  ],
+): MapKeySpotDef[] {
+  const spots: Array<{ id: string; roomId: string; x: number; y: number }> = [
+    { id: 'k1', roomId: 'r1', x: 105, y: 475 },
+    { id: 'k2', roomId: 'r1', x: 500, y: 120 },
+    { id: 'k3', roomId: 'r2', x: 700, y: 485 },
+    { id: 'k4', roomId: 'r2', x: 1095, y: 115 },
+    { id: 'k5', roomId: 'r3', x: 1295, y: 485 },
+    { id: 'k6', roomId: 'r3', x: 1690, y: 120 },
+    { id: 'k7', roomId: 'r4', x: 105, y: 1070 },
+    { id: 'k8', roomId: 'r4', x: 505, y: 710 },
+    { id: 'k9', roomId: 'r5', x: 695, y: 1075 },
+    { id: 'k10', roomId: 'r5', x: 1105, y: 1075 },
+    { id: 'k11', roomId: 'r6', x: 1295, y: 1070 },
+    { id: 'k12', roomId: 'r6', x: 1690, y: 710 },
+  ];
+  return spots.map((s, i) => ({ ...s, label: labels[i] }));
+}
+
+export const SEED_CASES: Array<Omit<DetectiveCaseData, 'id'>> = [
+  {
+    slug: 'biet-thu-dem-mua',
+    title: 'Biệt Thự Đêm Mưa',
+    theme: 'Án mạng trong Thư phòng',
+    summary: 'Tỷ phú Trần Gia Khải gục ngã trong thư phòng lúc mưa bão. Đồng hồ vỡ dừng ở 21:18 và di chúc mới biến mất.',
+    victimName: 'Ông Trần Gia Khải',
+    victimRole: 'Chủ nhân biệt thự (62 tuổi)',
+    crimeTime: '21:15 – 21:30 đêm mưa bão',
+    crimeLocation: 'Thư phòng tầng 1 — Biệt thự Đồi Thông',
+    introStory:
+      'Đêm mưa bão 21:25, tiếng sấm rền vang rồi đèn toàn biệt thự phụt tắt. Khi bác quản gia đẩy cửa Thư phòng, ông Trần Gia Khải đã tử vong bên bàn làm việc. Chiếc đồng hồ quả lắc vỡ kính dừng đúng 21:18, trên nền còn dấu bùn ướt và mảnh giấy di chúc bị xé. Sáu người đang có mặt trong biệt thự — và MỘT trong số họ đang nói dối!',
+    introScript: [
+      'Đêm qua, cơn bão lớn cô lập hoàn toàn Biệt thự Đồi Thông trên sườn núi.',
+      'Lúc 21 giờ 18 phút, chiếc đồng hồ trong Thư phòng rơi vỡ ngay khi điện toàn nhà vụt tắt.',
+      'Khi ánh đèn dự phòng bật sáng, ông chủ Trần Gia Khải đã gục bên bàn làm việc — di chúc mới biến mất!',
+      'Cả 6 người trong biệt thự đều đưa ra lời khai ngoại phạm, nhưng chắc chắn có một kẻ đang nói dối.',
+      'Hãy dùng đèn pin lần qua 6 căn phòng, lục soát đồ vật tìm chìa khóa khi bị khóa và vạch trần hung thủ!',
+    ],
+    resolutionTemplate:
+      'Sự thật đã được đưa ra ánh sáng! Hung thủ chính là {culprit} ({role}). Bằng chứng tại hiện trường xác nhận sự có mặt tại {location}, dấu vật từ {item}, dấu vết {trace}, khung giờ {timeSlot} và {accessory} — hoàn toàn bác bỏ lời khai giả dối trước đó!',
+    accentColor: '#1B2A4A',
+    mapWidth: MAP_WIDTH,
+    mapHeight: MAP_HEIGHT,
+    spawnPoint: { x: 900, y: 890 },
+    accusationDesk: { x: 900, y: 760, label: 'Bàn Kết Luận Vụ Án', roomId: 'r5' },
+    rooms: makeSixRoomLayout(
+      ['Thư phòng (Hiện trường)', 'Phòng Khách Lớn', 'Phòng Ăn Cổ Điển', 'Kho Rượu & Tủ Điện', 'Sảnh Trung Tâm', 'Nhà Bếp & Cửa Sau'],
+      ['#C8B598', '#E2D6BE', '#DDD2BE', '#C9CFD6', '#E8DAC2', '#CFDBD4'],
+      0,
+      (id) => {
+        if (id === 'r1') {
+          return [
+            { kind: 'rug', x: 160, y: 200, w: 300, h: 210 },
+            { kind: 'desk', x: 245, y: 95, w: 175, h: 66, label: 'Bàn làm việc' },
+            { kind: 'tape', x: 155, y: 220, w: 295, h: 155, label: 'HIỆN TRƯỜNG ÁN MẠNG' },
+            { kind: 'body_outline', x: 265, y: 255, w: 92, h: 86 },
+            { kind: 'shelf', x: 58, y: 170, w: 42, h: 230 },
+            { kind: 'clock', x: 495, y: 65, w: 45, h: 40 },
+            { kind: 'painting', x: 185, y: 46, w: 110, h: 14 },
+            { kind: 'plant', x: 88, y: 90, w: 38, h: 38 },
+          ];
+        }
+        if (id === 'r2') {
+          return [
+            { kind: 'rug', x: 755, y: 220, w: 290, h: 180 },
+            { kind: 'sofa', x: 800, y: 245, w: 200, h: 72, label: 'Sofa chính' },
+            { kind: 'table', x: 840, y: 345, w: 120, h: 55 },
+            { kind: 'window', x: 745, y: 48, w: 310, h: 18 },
+            { kind: 'lamp', x: 690, y: 105, w: 34, h: 34 },
+            { kind: 'plant', x: 1105, y: 475, w: 40, h: 40 },
+          ];
+        }
+        if (id === 'r3') {
+          return [
+            { kind: 'rug', x: 1335, y: 200, w: 310, h: 200 },
+            { kind: 'table', x: 1365, y: 240, w: 250, h: 110, label: 'Bàn tiệc dài' },
+            { kind: 'shelf', x: 1695, y: 200, w: 44, h: 190 },
+            { kind: 'painting', x: 1425, y: 46, w: 130, h: 14 },
+            { kind: 'lamp', x: 1280, y: 105, w: 34, h: 34 },
+          ];
+        }
+        if (id === 'r4') {
+          return [
+            { kind: 'crate', x: 85, y: 710, w: 95, h: 80, label: 'Thùng rượu' },
+            { kind: 'crate', x: 190, y: 710, w: 75, h: 65 },
+            { kind: 'shelf', x: 65, y: 860, w: 44, h: 170 },
+            { kind: 'desk', x: 375, y: 675, w: 150, h: 54, label: 'Tủ điện chính' },
+            { kind: 'lamp', x: 515, y: 1075, w: 34, h: 34 },
+          ];
+        }
+        if (id === 'r5') {
+          return [
+            { kind: 'rug', x: 730, y: 760, w: 340, h: 230 },
+            { kind: 'desk', x: 795, y: 725, w: 210, h: 68, label: 'Bàn Kết Luận' },
+            { kind: 'lamp', x: 685, y: 725, w: 36, h: 36 },
+            { kind: 'lamp', x: 1080, y: 725, w: 36, h: 36 },
+            { kind: 'plant', x: 690, y: 980, w: 40, h: 40 },
+            { kind: 'plant', x: 1080, y: 980, w: 40, h: 40 },
+          ];
+        }
+        return [
+          { kind: 'desk', x: 1295, y: 690, w: 270, h: 62, label: 'Quầy bếp đá' },
+          { kind: 'table', x: 1410, y: 860, w: 160, h: 80, label: 'Đảo bếp' },
+          { kind: 'window', x: 1410, y: 1126, w: 180, h: 18, label: 'Cửa sau' },
+          { kind: 'crate', x: 1650, y: 900, w: 80, h: 70 },
+        ];
+      },
+    ),
+    hotspots: makeStandardHotspots([
+      { label: 'Đồng hồ vỡ kính', icon: 'evidence' },
+      { label: 'Mảnh giấy di chúc', icon: 'document' },
+      { label: 'Camera hành lang', icon: 'camera' },
+      { label: 'Tách trà còn ấm', icon: 'forensic' },
+      { label: 'Dấu giày bùn đất', icon: 'evidence' },
+      { label: 'Nhật ký điện nhà', icon: 'document' },
+      { label: 'Chốt cửa sổ lỏng', icon: 'evidence' },
+      { label: 'Áo mưa treo góc', icon: 'forensic' },
+      { label: 'Sổ trực bảo vệ', icon: 'witness' },
+      { label: 'Báo cáo pháp y', icon: 'forensic' },
+      { label: 'Hóa đơn gần đây', icon: 'document' },
+      { label: 'Thùng rác góc bếp', icon: 'object' },
+    ]),
+    keySpots: makeTwelveSearchSpots([
+      'Dưới giá sách cổ',
+      'Khe đồng hồ quả lắc',
+      'Gầm ghế sofa xanh',
+      'Sau rèm cửa sổ lớn',
+      'Hốc tủ chén sứ',
+      'Dưới khay trà bạc',
+      'Khe thùng rượu gỗ',
+      'Nóc tủ điện phụ',
+      'Chân chậu cây trái',
+      'Chân chậu cây phải',
+      'Ngăn kéo lò nướng',
+      'Hộc kệ gia vị',
+    ]),
+    attributes: [
+      {
+        key: 'location',
+        label: 'Khu vực',
+        clueTemplates: {
+          positive: 'Camera dự phòng ghi nhận hung thủ đã bước ra từ {value}.',
+          negative: 'Nhân chứng khẳng định hung thủ KHÔNG ở {value} lúc xảy ra án mạng.',
+        },
+      },
+      {
+        key: 'item',
+        label: 'Vật mang theo',
+        clueTemplates: {
+          positive: 'Cạnh bàn nạn nhân vương sợi vải của {value}.',
+          negative: 'Kết quả khám xét loại trừ khả năng hung thủ mang {value}.',
+        },
+      },
+      {
+        key: 'trace',
+        label: 'Dấu vết pháp y',
+        clueTemplates: {
+          positive: 'Báo cáo pháp y phát hiện chính xác dấu vết {value}.',
+          negative: 'Mẫu giám định xác nhận KHÔNG tồn tại dấu {value} của hung thủ.',
+        },
+      },
+      {
+        key: 'timeSlot',
+        label: 'Khung giờ',
+        clueTemplates: {
+          positive: 'Đồng hồ cảm biến ghi nhận kẻ đột nhập hành động lúc {value}.',
+          negative: 'Bằng chứng chắc chắn hung thủ KHÔNG ra tay lúc {value}.',
+        },
+      },
+      {
+        key: 'accessory',
+        label: 'Phụ kiện',
+        clueTemplates: {
+          positive: 'Phản chiếu trên kính vỡ cho thấy hung thủ đeo {value}.',
+          negative: 'Người giúp việc khẳng định bóng người chạy qua KHÔNG đeo {value}.',
+        },
+      },
+    ],
+    suspects: [
+      {
+        id: 'villa_1',
+        name: 'Ông Hoàng Minh',
+        role: 'Luật sư riêng',
+        avatarKey: 'museum_curator',
+        color: '#1B2A4A',
+        attributes: {
+          location: 'Thư phòng',
+          item: 'Cặp da nâu',
+          trace: 'Vết mực đỏ',
+          timeSlot: '21:10 – 21:20',
+          accessory: 'Kính gọng tròn',
+        },
+        alibi: 'Khai mình đang soạn thảo hợp đồng ở Thư phòng trước khi mất điện.',
+        truthStatement: 'Tôi đặt cặp da nâu ở hành lang và đứng chờ ông Khải tại phòng ăn suốt 20 phút.',
+        lieStatement: 'Tôi khẳng định tay tôi sạch sẽ, tối nay tôi chưa hề chạm vào lọ mực đỏ hay mở cặp da nâu.',
+        contradictionLabel: 'Vết mực đỏ trên tay áo luật sư',
+        contradictionClue: 'MÂU THUẪN: Trên tờ di chúc bị xé dính vết mực đỏ đặc trưng của bút máy trong cặp da nâu!',
+        mapPos: { roomId: 'r1', x: 430, y: 195 },
+      },
+      {
+        id: 'villa_2',
+        name: 'Bà Lan Anh',
+        role: 'Cháu gái ruột',
+        avatarKey: 'museum_photographer',
+        color: '#B91C1C',
+        attributes: {
+          location: 'Phòng khách',
+          item: 'Túi xách đen',
+          trace: 'Bụi phấn trắng',
+          timeSlot: '21:10 – 21:20',
+          accessory: 'Khăn choàng vàng',
+        },
+        alibi: 'Nói mình đang nghe điện thoại ở Phòng khách lớn.',
+        truthStatement: 'Tôi ngồi ở sofa phòng khách gọi cho chồng suốt từ 21:05 đến khi đèn tắt.',
+        lieStatement: 'Tối nay tôi không hề đến gần chiếc bàn gỗ mới đánh phấn ở sảnh hay cầm túi xách đen.',
+        contradictionLabel: 'Bụi phấn trắng trên quai túi xách',
+        contradictionClue: 'MÂU THUẪN: Khăn choàng vàng và túi xách đen của Lan Anh dính đầy bụi phấn trắng giống bệ cửa Thư phòng!',
+        mapPos: { roomId: 'r2', x: 710, y: 315 },
+      },
+      {
+        id: 'villa_3',
+        name: 'Anh Đức Huy',
+        role: 'Quản lý kỹ thuật',
+        avatarKey: 'museum_electrician',
+        color: '#0F766E',
+        attributes: {
+          location: 'Thư phòng',
+          item: 'Hộp dụng cụ',
+          trace: 'Dầu máy đen',
+          timeSlot: '21:20 – 21:30',
+          accessory: 'Đồng hồ dây da',
+        },
+        alibi: 'Nói mình xuống Kho rượu bật lại cầu dao điện.',
+        truthStatement: 'Khi đèn phụt tắt, tôi lập tức cầm đèn pin xuống kiểm tra tủ điện.',
+        lieStatement: 'Tối nay cầu dao tự nhảy vì sấm sét, tôi chưa hề sờ tới hộp dụng cụ dính dầu máy đen!',
+        contradictionLabel: 'Cầu dao bị ngắt chủ ý bằng kìm',
+        contradictionClue: 'MÂU THUẪN: Trên tay gạt cầu dao có vệt dầu máy đen mới toanh và vết kìm giống bộ trong hộp dụng cụ!',
+        mapPos: { roomId: 'r4', x: 380, y: 800 },
+      },
+      {
+        id: 'villa_4',
+        name: 'Bác Thành Long',
+        role: 'Quản gia lâu năm',
+        avatarKey: 'museum_guard',
+        color: '#4F46E5',
+        attributes: {
+          location: 'Kho rượu',
+          item: 'Đèn pin kim loại',
+          trace: 'Bụi phấn trắng',
+          timeSlot: '21:20 – 21:30',
+          accessory: 'Kính gọng tròn',
+        },
+        alibi: 'Nói mình đang khóa cửa sau và xuống Kho rượu lấy nến.',
+        truthStatement: 'Tôi nghe tiếng động mạnh lúc 21:18 nên cầm đèn pin chạy lên sảnh gọi mọi người.',
+        lieStatement: 'Suốt từ 21:15 tôi bị khóa ở ngoài hiên nên chắc chắn không hề mang đèn pin vào trong!',
+        contradictionLabel: 'Chốt cửa hiên chỉ gài từ bên trong',
+        contradictionClue: 'MÂU THUẪN: Camera hành lang ghi rõ ánh đèn pin kim loại quét qua ngay trước lúc còi báo kêu!',
+        mapPos: { roomId: 'r5', x: 705, y: 870 },
+      },
+      {
+        id: 'villa_5',
+        name: 'Chị Thảo Vy',
+        role: 'Thư ký riêng',
+        avatarKey: 'museum_reporter',
+        color: '#D97706',
+        attributes: {
+          location: 'Phòng ăn',
+          item: 'Cặp da nâu',
+          trace: 'Mùi nước hoa gỗ',
+          timeSlot: '21:15 – 21:25',
+          accessory: 'Khăn choàng vàng',
+        },
+        alibi: 'Nói mình đang thu dọn tài liệu trong Phòng ăn.',
+        truthStatement: 'Tôi pha sẵn tách trà rồi để ở quầy bếp, sau đó quay lại phòng ăn sắp xếp hồ sơ.',
+        lieStatement: 'Tối nay tôi không dùng nước hoa gỗ và không hề rời ghế phòng ăn từ lúc 21:00!',
+        contradictionLabel: 'Mùi nước hoa gỗ vương tại bàn làm việc',
+        contradictionClue: 'MÂU THUẪN: Gần ngăn kéo di chúc nồng nặc mùi nước hoa gỗ trùng khớp chiếc khăn choàng vàng!',
+        mapPos: { roomId: 'r3', x: 1450, y: 420 },
+      },
+      {
+        id: 'villa_6',
+        name: 'Em Gia Bảo',
+        role: 'Bếp trưởng tập sự',
+        avatarKey: 'museum_guide',
+        color: '#0369A1',
+        attributes: {
+          location: 'Nhà bếp',
+          item: 'Túi xách đen',
+          trace: 'Vết mực đỏ',
+          timeSlot: '21:15 – 21:25',
+          accessory: 'Đồng hồ dây da',
+        },
+        alibi: 'Nói mình dọn dẹp quầy bếp sau bữa tối.',
+        truthStatement: 'Tôi rửa chén xong lúc 21:12 rồi kiểm tra khóa cửa sau nhà bếp.',
+        lieStatement: 'Đồng hồ dây da của tôi chết máy từ chiều, nên tôi không biết chuyện xảy ra lúc 21:18!',
+        contradictionLabel: 'Mặt đồng hồ dây da vỡ trùng khớp 21:18',
+        contradictionClue: 'MÂU THUẪN: Đồng hồ dây da của Gia Bảo có vết xước mới tinh và dừng đúng 21:18!',
+        mapPos: { roomId: 'r6', x: 1480, y: 805 },
+      },
+    ],
+  },
+  {
+    slug: 'chuyen-tau-nua-dem',
+    title: 'Chuyến Tàu Tốc Hành Nửa Đêm',
+    theme: 'Bí ẩn Toa Hạng Nhất',
+    summary: 'Nhà sưu tập cổ vật bị hạ độc trong cabin khóa kín trên chuyến tàu xuyên đêm đúng lúc tàu chui qua hầm tối.',
+    victimName: 'Ngài Đặng Quốc Huy',
+    victimRole: 'Nhà sưu tập đá quý',
+    crimeTime: '23:40 – 23:55 (Qua hầm Hải Vân)',
+    crimeLocation: 'Cabin VIP 02 — Toa Hạng Nhất',
+    introStory:
+      'Chuyến tàu tốc hành xuyên đêm vừa lao vào đường hầm tối dài 6 phút thì mất sóng liên lạc. Khi tàu ra khỏi hầm lúc 23:55, nhân viên soát vé phát hiện ngài Đặng Quốc Huy gục trên ghế da trong Cabin VIP 02. Chiếc hộp nhung đựng viên Lam Ngọc đã trống không!',
+    introScript: [
+      '23 giờ 40 phút: Chuyến tàu tốc hành nửa đêm lao vào đường hầm dài 6 phút.',
+      'Toàn bộ sóng điện thoại biến mất, hành lang chìm trong ánh đèn vàng mờ.',
+      'Khi tàu thoát khỏi hầm, ngài Đặng Quốc Huy đã tử vong trong Cabin VIP số 2 khóa trái!',
+      '6 hành khách ở toa hạng nhất đều có mặt quanh hành lang đêm đó — một người đang giấu sự thật!',
+      'Hãy lần theo từng toa tàu, lục soát tìm chìa khóa ẩn và vạch trần kẻ nói dối nhanh nhất!',
+    ],
+    resolutionTemplate:
+      'Hồ sơ chuyến tàu khép lại! Hung thủ là {culprit} ({role}), đã di chuyển tại {location} cùng {item}, để lại dấu vết {trace} lúc {timeSlot} và mang {accessory}!',
+    accentColor: '#0F766E',
+    mapWidth: MAP_WIDTH,
+    mapHeight: MAP_HEIGHT,
+    spawnPoint: { x: 900, y: 890 },
+    accusationDesk: { x: 900, y: 760, label: 'Bàn Trưởng Tàu (Kết Luận)', roomId: 'r5' },
+    rooms: makeSixRoomLayout(
+      ['Toa Hành Lý', 'Cabin VIP 02 (Hiện trường)', 'Toa Bar & Cà Phê', 'Buồng Soát Vé', 'Sảnh Giữa Toa', 'Toa Nghỉ Hành Khách'],
+      ['#C8CDD4', '#CBB89D', '#DECDB3', '#C9D6DE', '#E8DAC2', '#CFDAD3'],
+      1,
+      (id) => {
+        if (id === 'r1') return [{ kind: 'crate', x: 110, y: 180, w: 120, h: 90 }, { kind: 'crate', x: 350, y: 240, w: 110, h: 85 }, { kind: 'lamp', x: 85, y: 95, w: 32, h: 32 }];
+        if (id === 'r2') return [{ kind: 'rug', x: 740, y: 220, w: 320, h: 200 }, { kind: 'bed', x: 685, y: 105, w: 175, h: 85, label: 'Giường VIP' }, { kind: 'tape', x: 750, y: 245, w: 300, h: 155, label: 'CABIN KHÓA KÍN' }, { kind: 'body_outline', x: 855, y: 275, w: 92, h: 82 }, { kind: 'window', x: 910, y: 48, w: 190, h: 16 }];
+        if (id === 'r3') return [{ kind: 'desk', x: 1300, y: 145, w: 290, h: 66, label: 'Quầy Bar' }, { kind: 'seat', x: 1380, y: 310, w: 200, h: 62 }, { kind: 'plant', x: 1690, y: 470, w: 40, h: 40 }];
+        if (id === 'r4') return [{ kind: 'desk', x: 140, y: 710, w: 190, h: 60, label: 'Bàn vé' }, { kind: 'clock', x: 480, y: 660, w: 42, h: 38 }];
+        if (id === 'r5') return [{ kind: 'rug', x: 730, y: 760, w: 340, h: 230 }, { kind: 'desk', x: 795, y: 725, w: 210, h: 68, label: 'Bàn Kết Luận' }, { kind: 'lamp', x: 685, y: 725, w: 34, h: 34 }, { kind: 'lamp', x: 1080, y: 725, w: 34, h: 34 }];
+        return [{ kind: 'bed', x: 1310, y: 695, w: 160, h: 80 }, { kind: 'bed', x: 1530, y: 695, w: 160, h: 80 }, { kind: 'rug', x: 1380, y: 860, w: 240, h: 150 }];
+      },
+    ),
+    hotspots: makeStandardHotspots([
+      { label: 'Chốt cửa Cabin 02', icon: 'evidence' },
+      { label: 'Ly cà phê nguội', icon: 'forensic' },
+      { label: 'Camera nối toa', icon: 'camera' },
+      { label: 'Vé tàu bị xé rách', icon: 'document' },
+      { label: 'Mẩu khăn tay gấp', icon: 'evidence' },
+      { label: 'Nhật ký đường hầm', icon: 'document' },
+      { label: 'Cửa thông gió mở', icon: 'evidence' },
+      { label: 'Vali khóa số lẻ', icon: 'object' },
+    ]),
+    keySpots: makeTwelveSearchSpots([
+      'Dưới kiện vali đen',
+      'Khe hộp đựng ô',
+      'Gầm thảm Cabin VIP',
+      'Sau rèm cửa tàu',
+      'Sau chai si-rô Bar',
+      'Gầm ghế da góc Bar',
+      'Ngăn kéo bàn vé',
+      'Cạnh bảng giờ tàu',
+      'Chân đèn sảnh trái',
+      'Chân đèn sảnh phải',
+      'Dưới gối giường 1',
+      'Khe tủ hành lý',
+    ]),
+    attributes: [
+      { key: 'location', label: 'Toa tàu', clueTemplates: { positive: 'Cảm biến cửa xác nhận hung thủ xuất hiện tại {value}.', negative: 'Nhân viên tàu khẳng định hung thủ KHÔNG ở {value}.' } },
+      { key: 'item', label: 'Hành lý / Vật', clueTemplates: { positive: 'Mép cửa cabin vương dấu từ {value}.', negative: 'Kiểm tra hành lý loại trừ {value}.' } },
+      { key: 'trace', label: 'Dấu vết', clueTemplates: { positive: 'Phòng xét nghiệm tạm tìm thấy {value}.', negative: 'Không tìm thấy dấu vết {value} của thủ phạm.' } },
+      { key: 'timeSlot', label: 'Thời điểm', clueTemplates: { positive: 'Đồng hồ hành trình ghi đúng khoảnh khắc {value}.', negative: 'Thủ phạm KHÔNG hành động lúc {value}.' } },
+      { key: 'accessory', label: 'Phụ kiện', clueTemplates: { positive: 'Camera góc khuất thoáng thấy {value}.', negative: 'Nhân chứng chắc chắn kẻ đó KHÔNG đeo {value}.' } },
+    ],
+    suspects: [
+      {
+        id: 'train_1', name: 'Cô Minh Thư', role: 'Bác sĩ tim mạch', avatarKey: 'lib_helper', color: '#0F766E',
+        attributes: { location: 'Cabin VIP 02', item: 'Cặp thuốc nhỏ', trace: 'Mùi hạnh nhân', timeSlot: '23:40 – 23:46', accessory: 'Kính không viền' },
+        alibi: 'Khai mình ngủ suốt chặng trong khoang nghỉ.',
+        truthStatement: 'Tôi pha trà ở toa Bar lúc 23:30 rồi quay về khoang nghỉ đọc sách.',
+        lieStatement: 'Tôi chưa từng ngửi thấy mùi hạnh nhân và cũng không mang theo cặp thuốc nhỏ lên tàu!',
+        contradictionLabel: 'Lọ thuốc an thần rỗng trong cặp',
+        contradictionClue: 'MÂU THUẪN: Miệng ly nạn nhân ám mùi hạnh nhân giống hệt lọ thuốc trong cặp bác sĩ!',
+        mapPos: { roomId: 'r6', x: 1470, y: 920 },
+      },
+      {
+        id: 'train_2', name: 'Anh Tuấn Kiệt', role: 'Thương gia trang sức', avatarKey: 'lib_debater', color: '#1B2A4A',
+        attributes: { location: 'Toa Bar', item: 'Bình giữ nhiệt bạc', trace: 'Mảnh giấy vé', timeSlot: '23:46 – 23:52', accessory: 'Mũ lưỡi trai navy' },
+        alibi: 'Nói mình bàn chuyện ở Toa Bar.',
+        truthStatement: 'Tôi ngồi ở quầy Bar từ 23:35 tới lúc tàu ra khỏi hầm.',
+        lieStatement: 'Tôi làm mất vé từ ga trước nên không có mảnh giấy vé nào ở hành lang!',
+        contradictionLabel: 'Cuống vé bị kẹt ở cửa Cabin',
+        contradictionClue: 'MÂU THUẪN: Mảnh giấy vé kẹt ở chốt cửa khớp chính xác số ghế của Tuấn Kiệt!',
+        mapPos: { roomId: 'r3', x: 1450, y: 420 },
+      },
+      {
+        id: 'train_3', name: 'Bà Thu Hà', role: 'Nhà báo tự do', avatarKey: 'lib_teacher', color: '#B91C1C',
+        attributes: { location: 'Cabin VIP 02', item: 'Sổ ghi chép đỏ', trace: 'Bụi than đen', timeSlot: '23:46 – 23:52', accessory: 'Kính không viền' },
+        alibi: 'Nói mình đang viết bài trong Cabin bên cạnh.',
+        truthStatement: 'Tôi nghe thấy tiếng va đập nhẹ qua vách tường khi tàu vừa vào hầm.',
+        lieStatement: 'Tôi chưa từng ra cửa sổ nối toa nên tay áo không thể dính bụi than đen!',
+        contradictionLabel: 'Bụi than đen trên gấu áo',
+        contradictionClue: 'MÂU THUẪN: Sổ ghi chép đỏ và gấu áo bà Thu Hà bám dày bụi than của ống thông gió!',
+        mapPos: { roomId: 'r2', x: 705, y: 400 },
+      },
+      {
+        id: 'train_4', name: 'Chú Văn Nam', role: 'Nhân viên soát vé', avatarKey: 'lib_it', color: '#4F46E5',
+        attributes: { location: 'Buồng soát vé', item: 'Bình giữ nhiệt bạc', trace: 'Mùi hạnh nhân', timeSlot: '23:52 – 23:58', accessory: 'Tai nghe chụp tai' },
+        alibi: 'Nói mình trực trong Buồng soát vé.',
+        truthStatement: 'Tôi giữ chìa khóa vạn năng trên bàn và kiểm tra danh sách hành khách.',
+        lieStatement: 'Chìa khóa vạn năng chưa rời khỏi túi tôi suốt từ đầu đêm!',
+        contradictionLabel: 'Dấu sáp đỏ trên chìa vạn năng',
+        contradictionClue: 'MÂU THUẪN: Khe ổ khóa Cabin 02 có dấu sáp niêm phong trùng với chìa dự phòng của soát vé!',
+        mapPos: { roomId: 'r4', x: 375, y: 805 },
+      },
+      {
+        id: 'train_5', name: 'Chị Khánh Linh', role: 'Họa sĩ phục chế', avatarKey: 'lib_artist', color: '#D97706',
+        attributes: { location: 'Toa Bar', item: 'Cặp thuốc nhỏ', trace: 'Bụi than đen', timeSlot: '23:52 – 23:58', accessory: 'Tai nghe chụp tai' },
+        alibi: 'Nói mình vẽ phác thảo ở Toa Bar.',
+        truthStatement: 'Tôi đeo tai nghe nghe nhạc suốt quãng hầm nên không nghe thấy tiếng động.',
+        lieStatement: 'Tôi ngồi yên một chỗ ở toa Bar và chưa bao giờ bước qua Toa hành lý!',
+        contradictionLabel: 'Dấu vân tay trên tay nắm Toa hành lý',
+        contradictionClue: 'MÂU THUẪN: Camera hành lang ghi lại người đeo tai nghe bước vội qua cửa thông gió dính bụi than!',
+        mapPos: { roomId: 'r1', x: 310, y: 340 },
+      },
+      {
+        id: 'train_6', name: 'Anh Hải Đăng', role: 'Chuyên viên bảo hiểm', avatarKey: 'lib_treasurer', color: '#0369A1',
+        attributes: { location: 'Buồng soát vé', item: 'Sổ ghi chép đỏ', trace: 'Mảnh giấy vé', timeSlot: '23:40 – 23:46', accessory: 'Mũ lưỡi trai navy' },
+        alibi: 'Nói mình lên gặp trưởng tàu xác nhận bảo hiểm.',
+        truthStatement: 'Tôi hoàn tất giấy tờ bảo hiểm với tổ trưởng lúc 23:38 rồi về sảnh.',
+        lieStatement: 'Tôi hoàn toàn không biết viên Lam Ngọc có giá trị bảo hiểm cao đến vậy!',
+        contradictionLabel: 'Hợp đồng bảo hiểm đền bù gấp đôi',
+        contradictionClue: 'MÂU THUẪN: Trong sổ ghi chép đỏ ghi rõ số tiền bồi thường lớn nếu đá quý biến mất!',
+        mapPos: { roomId: 'r5', x: 1055, y: 870 },
+      },
+    ],
+  },
+  {
+    slug: 'phong-thi-nghiem-khoa-kin',
+    title: 'Phòng Thí Nghiệm Khóa Kín',
+    theme: 'Cái chết của Giáo sư Hóa',
+    summary: 'Giáo sư hóa học qua đời trong phòng lab khóa kín từ bên trong ngay trước giờ công bố phát minh lớn.',
+    victimName: 'GS. Lê Quang Hải',
+    victimRole: 'Viện trưởng Viện Hóa học',
+    crimeTime: '18:05 – 18:20 tối thứ Sáu',
+    crimeLocation: 'Phòng Lab Chính số 4 — Khóa từ trong',
+    introStory:
+      'Chỉ 30 phút trước buổi họp báo công bố công thức hợp chất mới, GS. Lê Quang Hải được phát hiện bất tỉnh và tử vong bên trong Phòng Lab số 4. Cửa kính dày khóa chặt bằng chốt từ bên trong, ống thông gió nhỏ xíu và ổ cứng dữ liệu biến mất!',
+    introScript: [
+      '18 giờ 20 phút, buổi họp báo công bố phát minh lớn chuẩn bị khai mạc.',
+      'Thế nhưng cánh cửa kính Phòng Lab số 4 lại khóa chặt từ bên trong, đèn đỏ cảnh báo nhấp nháy!',
+      'Bên cạnh bàn cân điện tử, Giáo sư Lê Quang Hải đã qua đời — chiếc ổ cứng công thức biến mất!',
+      'Thủ phạm đã tạo ra hiện trường "phòng kín" giả và đưa ra một lời khai sai lệch.',
+      'Hãy khám phá 6 khu vực phòng lab, lục soát tìm chìa khóa ẩn và chỉ ra kẻ nói dối!',
+    ],
+    resolutionTemplate:
+      'Án mạng phòng lab đã khép lại! Hung thủ là {culprit} ({role}): có mặt tại {location}, dùng {item}, để lại dấu vết {trace} lúc {timeSlot} cùng {accessory}!',
+    accentColor: '#B91C1C',
+    mapWidth: MAP_WIDTH,
+    mapHeight: MAP_HEIGHT,
+    spawnPoint: { x: 900, y: 890 },
+    accusationDesk: { x: 900, y: 760, label: 'Bàn Kết Luận Pháp Y', roomId: 'r5' },
+    rooms: makeSixRoomLayout(
+      ['Kho Hóa Chất', 'Phòng Server', 'Phòng Lab 4 (Hiện trường)', 'Khu Khử Trùng', 'Sảnh Điều Phối', 'Phòng Nghỉ Nghiên Cứu'],
+      ['#D5C9C6', '#C8CFD8', '#D8C2C2', '#C5DAD7', '#E8DAC2', '#D8D4C9'],
+      2,
+      (id) => {
+        if (id === 'r1') return [{ kind: 'shelf', x: 75, y: 160, w: 48, h: 240 }, { kind: 'crate', x: 260, y: 200, w: 120, h: 88 }];
+        if (id === 'r2') return [{ kind: 'shelf', x: 720, y: 110, w: 330, h: 58, label: 'Tủ máy chủ' }, { kind: 'desk', x: 790, y: 270, w: 185, h: 64 }];
+        if (id === 'r3') return [{ kind: 'lab_bench', x: 1300, y: 115, w: 320, h: 68, label: 'Bàn thí nghiệm' }, { kind: 'tape', x: 1320, y: 235, w: 315, h: 160, label: 'PHÒNG LAB KHÓA KÍN' }, { kind: 'body_outline', x: 1435, y: 265, w: 92, h: 82 }];
+        if (id === 'r4') return [{ kind: 'desk', x: 125, y: 710, w: 190, h: 62, label: 'Buồng khử' }, { kind: 'plant', x: 495, y: 1085, w: 38, h: 38 }];
+        if (id === 'r5') return [{ kind: 'rug', x: 730, y: 760, w: 340, h: 230 }, { kind: 'desk', x: 795, y: 725, w: 210, h: 68, label: 'Bàn Kết Luận' }, { kind: 'lamp', x: 685, y: 725, w: 34, h: 34 }, { kind: 'lamp', x: 1080, y: 725, w: 34, h: 34 }];
+        return [{ kind: 'sofa', x: 1380, y: 730, w: 220, h: 72 }, { kind: 'table', x: 1430, y: 845, w: 120, h: 52 }, { kind: 'plant', x: 1680, y: 1070, w: 40, h: 40 }];
+      },
+    ),
+    hotspots: makeStandardHotspots([
+      { label: 'Chốt từ bị kẹt dây', icon: 'evidence' },
+      { label: 'Nhật ký thẻ quẹt', icon: 'document' },
+      { label: 'Bình phản ứng nứt', icon: 'forensic' },
+      { label: 'Camera cửa kính', icon: 'camera' },
+      { label: 'Ổ cắm hẹn giờ', icon: 'evidence' },
+      { label: 'Phiếu cân điện tử', icon: 'forensic' },
+      { label: 'Báo cáo truy cập', icon: 'document' },
+      { label: 'Thùng găng tay cũ', icon: 'object' },
+    ]),
+    keySpots: makeTwelveSearchSpots([
+      'Dưới giá lọ hóa chất',
+      'Khe thùng bảo quản',
+      'Sau tủ máy chủ số 2',
+      'Dưới bàn điều khiển',
+      'Gầm bàn thí nghiệm',
+      'Sau tủ đồ bảo hộ',
+      'Khe buồng khử khuẩn',
+      'Dưới chậu cây góc lab',
+      'Gầm bảng thông báo',
+      'Chân đèn sảnh phải',
+      'Khe ghế sofa nghỉ',
+      'Dưới khay cốc giấy',
+    ]),
+    attributes: [
+      { key: 'location', label: 'Khu vực lab', clueTemplates: { positive: 'Cảm biến nhiệt ghi nhận bóng người ở {value}.', negative: 'Nhật ký bảo mật xác nhận thủ phạm KHÔNG đi qua {value}.' } },
+      { key: 'item', label: 'Thiết bị', clueTemplates: { positive: 'Gần ổ khóa từ có dấu vết của {value}.', negative: 'Loại trừ khả năng hung thủ dùng {value}.' } },
+      { key: 'trace', label: 'Dấu hóa học', clueTemplates: { positive: 'Thuốc thử phản ứng mạnh với {value}.', negative: 'Mẫu không chứa dấu {value} của thủ phạm.' } },
+      { key: 'timeSlot', label: 'Khung giờ', clueTemplates: { positive: 'Log hệ thống ghi nhận thao tác lúc {value}.', negative: 'Chắc chắn không xảy ra lúc {value}.' } },
+      { key: 'accessory', label: 'Trang bị', clueTemplates: { positive: 'Camera mờ phát hiện hung thủ mang {value}.', negative: 'Thủ phạm KHÔNG mang {value}.' } },
+    ],
+    suspects: [
+      {
+        id: 'lab_1', name: 'Anh Quang Minh', role: 'Trưởng nhóm Hóa', avatarKey: 'lab_chem', color: '#B91C1C',
+        attributes: { location: 'Phòng Lab 4', item: 'Găng tay xanh', trace: 'Vết muối kết tinh', timeSlot: '18:05 – 18:10', accessory: 'Kính bảo hộ vàng' },
+        alibi: 'Nói mình ở Phòng nghỉ chuẩn bị bài thuyết trình.',
+        truthStatement: 'Tôi hiệu chỉnh máy xong lúc 17:55 rồi ra phòng nghỉ uống nước.',
+        lieStatement: 'Tôi không hề dùng găng tay xanh hay chạm tới lọ muối kết tinh chiều nay!',
+        contradictionLabel: 'Vết muối kết tinh trên chốt cửa từ',
+        contradictionClue: 'MÂU THUẪN: Chốt khóa từ có dính vết muối kết tinh trùng với găng tay xanh của Quang Minh!',
+        mapPos: { roomId: 'r1', x: 380, y: 390 },
+      },
+      {
+        id: 'lab_2', name: 'Chị Phương Nhi', role: 'Chuyên viên Sinh học', avatarKey: 'lab_bio', color: '#0F766E',
+        attributes: { location: 'Kho Hóa Chất', item: 'Hộp đựng mẫu', trace: 'Tinh dầu bạc hà', timeSlot: '18:10 – 18:15', accessory: 'Áo blouse tay ngắn' },
+        alibi: 'Nói mình kiểm kho mẫu lạnh.',
+        truthStatement: 'Tôi chỉ lấy mẫu tế bào ở Kho hóa chất rồi mang sang khu khử trùng.',
+        lieStatement: 'Chiều nay tôi chưa bước chân tới gần phòng Server và không mang hộp đựng mẫu!',
+        contradictionLabel: 'Tinh dầu bạc hà trên bàn phím server',
+        contradictionClue: 'MÂU THUẪN: Bàn phím xóa log camera có vết tinh dầu bạc hà đặc trưng của Phương Nhi!',
+        mapPos: { roomId: 'r4', x: 400, y: 825 },
+      },
+      {
+        id: 'lab_3', name: 'Thầy Quốc Anh', role: 'Kỹ thuật viên lab', avatarKey: 'lab_tech', color: '#1B2A4A',
+        attributes: { location: 'Kho Hóa Chất', item: 'Găng tay xanh', trace: 'Bột lưu huỳnh mịn', timeSlot: '18:15 – 18:20', accessory: 'Thẻ đeo dây đỏ' },
+        alibi: 'Nói mình bảo trì quạt hút mùi.',
+        truthStatement: 'Tôi đi kiểm tra hệ thống điện tầng dưới tới lúc nghe tiếng báo động.',
+        lieStatement: 'Thẻ đeo dây đỏ của tôi chỉ ở trong tủ đồ cá nhân cả buổi chiều!',
+        contradictionLabel: 'Log quẹt thẻ lúc 18:16',
+        contradictionClue: 'MÂU THUẪN: Hệ thống lưu lại mã thẻ đeo dây đỏ mở khóa phụ đúng 18:16!',
+        mapPos: { roomId: 'r3', x: 1300, y: 445 },
+      },
+      {
+        id: 'lab_4', name: 'Bạn Bảo Trâm', role: 'Thư ký dự án', avatarKey: 'lab_scribe', color: '#D97706',
+        attributes: { location: 'Phòng Server', item: 'Máy tính cầm tay', trace: 'Vết muối kết tinh', timeSlot: '18:10 – 18:15', accessory: 'Thẻ đeo dây đỏ' },
+        alibi: 'Nói mình in slide họp báo.',
+        truthStatement: 'Tôi ở sảnh tiếp phóng viên từ 18:00.',
+        lieStatement: 'Tôi không hề biết mật khẩu máy chủ ở Phòng Server!',
+        contradictionLabel: 'Tệp mật khẩu sao lưu trong máy',
+        contradictionClue: 'MÂU THUẪN: Lịch sử truy cập server lúc 18:12 phát ra từ máy tính cầm tay của Bảo Trâm!',
+        mapPos: { roomId: 'r2', x: 960, y: 430 },
+      },
+      {
+        id: 'lab_5', name: 'Anh Nhật Hoàng', role: 'Kỹ sư Vật lý', avatarKey: 'lab_physics', color: '#4F46E5',
+        attributes: { location: 'Phòng Lab 4', item: 'Hộp đựng mẫu', trace: 'Bột lưu huỳnh mịn', timeSlot: '18:15 – 18:20', accessory: 'Áo blouse tay ngắn' },
+        alibi: 'Nói mình chỉnh gương quang học.',
+        truthStatement: 'Tôi rời hành lang sau khi lấy hộp đồ nghề lúc 18:02.',
+        lieStatement: 'Tôi không hề có mặt gần buồng thí nghiệm sau 18 giờ!',
+        contradictionLabel: 'Bột lưu huỳnh dính tay áo blouse',
+        contradictionClue: 'MÂU THUẪN: Nút đóng chốt từ có dính bột lưu huỳnh mịn khớp với ống tay áo blouse tay ngắn!',
+        mapPos: { roomId: 'r6', x: 1475, y: 940 },
+      },
+      {
+        id: 'lab_6', name: 'Chị Mỹ Duyên', role: 'Cố vấn khoa học', avatarKey: 'lab_mentor', color: '#0369A1',
+        attributes: { location: 'Phòng Server', item: 'Máy tính cầm tay', trace: 'Tinh dầu bạc hà', timeSlot: '18:05 – 18:10', accessory: 'Kính bảo hộ vàng' },
+        alibi: 'Nói mình rà soát báo cáo tài chính.',
+        truthStatement: 'Tôi đứng ngoài sảnh nghe điện thoại lúc 18:08.',
+        lieStatement: 'Đôi kính bảo hộ vàng của tôi chưa từng bị mờ vì hơi hóa chất tối nay!',
+        contradictionLabel: 'Hơi hóa chất mờ trên tròng kính',
+        contradictionClue: 'MÂU THUẪN: Pháp y phát hiện vệt hơi phản ứng giống hệt trên kính bảo hộ vàng!',
+        mapPos: { roomId: 'r5', x: 700, y: 880 },
+      },
+    ],
+  },
+  {
+    slug: 'hau-truong-nha-hat-lon',
+    title: 'Hậu Trường Nhà Hát Lớn',
+    theme: 'Màn Hạ Màn Định Mệnh',
+    summary: 'Nhạc trưởng nổi tiếng gục ngã sau tấm rèm nhung đỏ ngay khi ánh đèn sân khấu tắt phụt 10 giây.',
+    victimName: 'Nhạc trưởng Vũ Trọng Nghĩa',
+    victimRole: 'Đạo diễn & Nhạc trưởng',
+    crimeTime: '20:42 – 20:48 (Giờ hạ màn)',
+    crimeLocation: 'Cánh gà trái — Nhà Hát Lớn',
+    introStory:
+      'Vở diễn kỷ niệm vừa bước vào phân đoạn tắt đèn 10 giây thì cả khán phòng bàng hoàng khi tấm rèm mở ra: Nhạc trưởng Vũ Trọng Nghĩa đã tử vong ngay cánh gà trái. Cây đũa chỉ huy gãy làm đôi và bản tổng phổ bí mật biến mất!',
+    introScript: [
+      '20 giờ 42 phút, màn diễn cuối tại Nhà Hát Lớn chìm vào bóng tối 10 giây để đổi cảnh.',
+      'Thế nhưng khi đèn sân khấu bừng sáng trở lại, Nhạc trưởng đã gục ngã sau tấm rèm nhung đỏ!',
+      'Cây đũa chỉ huy bị bẻ gãy và bản tổng phổ cổ trị giá lớn đã không cánh mà bay.',
+      'Trong số 6 người ở hậu trường đêm nay, có kẻ đang che giấu một lời nói dối tinh vi.',
+      'Mau lần qua các phòng hậu trường, lục soát tìm chìa khóa ẩn và vạch trần hung thủ!',
+    ],
+    resolutionTemplate:
+      'Màn kịch hạ xuống! Hung thủ là {culprit} ({role}), đã ở {location}, cầm {item}, để lại dấu vết {trace} lúc {timeSlot} cùng {accessory}!',
+    accentColor: '#D97706',
+    mapWidth: MAP_WIDTH,
+    mapHeight: MAP_HEIGHT,
+    spawnPoint: { x: 900, y: 890 },
+    accusationDesk: { x: 900, y: 760, label: 'Bàn Kết Luận Sân Khấu', roomId: 'r5' },
+    rooms: makeSixRoomLayout(
+      ['Cánh Gà Trái (Hiện trường)', 'Sân Khấu Chính', 'Phòng Đạo Cụ', 'Phòng Hóa Trang', 'Sảnh Hậu Trường', 'Phòng Điều Khiển Đèn'],
+      ['#D6BDB4', '#DFD3BE', '#CFCAC1', '#DFCCD3', '#E8DAC2', '#C5CBD7'],
+      0,
+      (id) => {
+        if (id === 'r1') return [{ kind: 'curtain', x: 52, y: 90, w: 42, h: 410 }, { kind: 'tape', x: 150, y: 210, w: 310, h: 165, label: 'CÁNH GÀ HIỆN TRƯỜNG' }, { kind: 'body_outline', x: 260, y: 255, w: 92, h: 82 }];
+        if (id === 'r2') return [{ kind: 'stage', x: 685, y: 95, w: 430, h: 160, label: 'Sân khấu chính' }, { kind: 'lamp', x: 680, y: 295, w: 34, h: 34 }, { kind: 'lamp', x: 1090, y: 295, w: 34, h: 34 }];
+        if (id === 'r3') return [{ kind: 'crate', x: 1310, y: 155, w: 120, h: 95 }, { kind: 'shelf', x: 1690, y: 170, w: 46, h: 240 }, { kind: 'painting', x: 1460, y: 46, w: 120, h: 14 }];
+        if (id === 'r4') return [{ kind: 'desk', x: 105, y: 700, w: 260, h: 60, label: 'Bàn gương' }, { kind: 'rug', x: 160, y: 840, w: 280, h: 180 }, { kind: 'plant', x: 500, y: 1075, w: 38, h: 38 }];
+        if (id === 'r5') return [{ kind: 'rug', x: 730, y: 760, w: 340, h: 230 }, { kind: 'desk', x: 795, y: 725, w: 210, h: 68, label: 'Bàn Kết Luận' }, { kind: 'lamp', x: 685, y: 725, w: 34, h: 34 }, { kind: 'lamp', x: 1080, y: 725, w: 34, h: 34 }];
+        return [{ kind: 'desk', x: 1320, y: 700, w: 310, h: 72, label: 'Bảng công tắc đèn' }, { kind: 'clock', x: 1680, y: 660, w: 44, h: 40 }];
+      },
+    ),
+    hotspots: makeStandardHotspots([
+      { label: 'Đũa chỉ huy gãy', icon: 'evidence' },
+      { label: 'Rèm nhung bị rạch', icon: 'forensic' },
+      { label: 'Camera cánh gà', icon: 'camera' },
+      { label: 'Kịch bản ánh sáng', icon: 'document' },
+      { label: 'Bộ đàm còn nóng', icon: 'evidence' },
+      { label: 'Dấu kim tuyến rơi', icon: 'forensic' },
+      { label: 'Sổ trực hậu trường', icon: 'witness' },
+      { label: 'Hộp phấn bị mở', icon: 'object' },
+    ]),
+    keySpots: makeTwelveSearchSpots([
+      'Sau rèm nhung đỏ',
+      'Khe hộp dây cáp',
+      'Gầm bục nhạc trưởng',
+      'Sau chậu hoa sân khấu',
+      'Trong rương đạo cụ gỗ',
+      'Hốc tủ phục trang',
+      'Dưới bàn gương sáng',
+      'Cạnh kệ tóc giả',
+      'Góc thảm sảnh trái',
+      'Góc thảm sảnh phải',
+      'Sau tủ công tắc đèn',
+      'Ngăn bàn đạo diễn',
+    ]),
+    attributes: [
+      { key: 'location', label: 'Khu vực', clueTemplates: { positive: 'Nhân viên âm thanh thấy bóng dáng ở {value}.', negative: 'Thủ phạm chắc chắn KHÔNG tới {value}.' } },
+      { key: 'item', label: 'Đạo cụ', clueTemplates: { positive: 'Sợi vải cạnh bục nhạc giống hệt {value}.', negative: 'Không tìm thấy dấu vết của {value}.' } },
+      { key: 'trace', label: 'Dấu vết', clueTemplates: { positive: 'Dưới đèn soi UV hiện rõ dấu vết {value}.', negative: 'Không hề có dấu vết {value}.' } },
+      { key: 'timeSlot', label: 'Khung giờ', clueTemplates: { positive: 'Bộ đàm ghi nhận người di chuyển lúc {value}.', negative: 'Không có hoạt động nào lúc {value}.' } },
+      { key: 'accessory', label: 'Trang phục', clueTemplates: { positive: 'Ánh đèn quét thấy {value}.', negative: 'Thủ phạm KHÔNG mang {value}.' } },
+    ],
+    suspects: [
+      {
+        id: 'hall_1', name: 'Anh Minh Khôi', role: 'MC đêm diễn', avatarKey: 'hall_mc', color: '#D97706',
+        attributes: { location: 'Cánh gà trái', item: 'Tập kịch bản bìa vàng', trace: 'Kim tuyến xanh', timeSlot: '20:42 – 20:44', accessory: 'Nơ cổ đỏ' },
+        alibi: 'Nói mình nhẩm lời dẫn bế mạc.',
+        truthStatement: 'Tôi đứng ở sảnh chờ bên phải chờ tới lượt gọi tên trao giải.',
+        lieStatement: 'Tôi chưa từng cầm kim tuyến xanh hay nơ cổ đỏ đi qua cánh gà trái!',
+        contradictionLabel: 'Kim tuyến xanh trên cây đũa gãy',
+        contradictionClue: 'MÂU THUẪN: Cán đũa chỉ huy gãy dính kim tuyến xanh giống hệt cổ tay áo nơ đỏ!',
+        mapPos: { roomId: 'r2', x: 900, y: 375 },
+      },
+      {
+        id: 'hall_2', name: 'Chị Ngọc Hân', role: 'Vũ công chính', avatarKey: 'hall_dancer', color: '#B91C1C',
+        attributes: { location: 'Phòng hóa trang', item: 'Quạt lụa gấp', trace: 'Phấn má hồng', timeSlot: '20:44 – 20:46', accessory: 'Vòng tay chuông' },
+        alibi: 'Nói mình sửa lại tóc trong phòng hóa trang.',
+        truthStatement: 'Tôi ở phòng hóa trang cùng hai bạn diễn khác suốt 5 phút.',
+        lieStatement: 'Chắc chắn tối nay tôi không mang chiếc vòng tay chuông khi ra khỏi phòng!',
+        contradictionLabel: 'Tiếng chuông lọt vào băng ghi âm',
+        contradictionClue: 'MÂU THUẪN: Micro gần cánh gà thu rõ tiếng vòng tay chuông đúng giây đèn tắt!',
+        mapPos: { roomId: 'r4', x: 390, y: 825 },
+      },
+      {
+        id: 'hall_3', name: 'Anh Trung Kiên', role: 'Kỹ thuật ánh sáng', avatarKey: 'hall_sound', color: '#1B2A4A',
+        attributes: { location: 'Phòng điều khiển', item: 'Cuộn băng keo đen', trace: 'Kim tuyến xanh', timeSlot: '20:44 – 20:46', accessory: 'Dây đeo bộ đàm' },
+        alibi: 'Nói mình tắt đèn đúng theo kịch bản.',
+        truthStatement: 'Tôi kéo cần đèn theo đúng nhịp bộ đàm của đạo diễn sân khấu.',
+        lieStatement: 'Cầu dao đèn tắt 10 giây là do trục trặc, tôi không hề dùng băng keo đen dán công tắc!',
+        contradictionLabel: 'Băng keo đen trên bảng điều khiển',
+        contradictionClue: 'MÂU THUẪN: Trên cần gạt đèn có mẩu băng keo đen khớp với cuộn băng của Trung Kiên!',
+        mapPos: { roomId: 'r6', x: 1475, y: 830 },
+      },
+      {
+        id: 'hall_4', name: 'Bạn Yến Nhi', role: 'Hậu cần sân khấu', avatarKey: 'hall_crew', color: '#0F766E',
+        attributes: { location: 'Cánh gà trái', item: 'Cuộn băng keo đen', trace: 'Mùi bánh quy bơ', timeSlot: '20:46 – 20:48', accessory: 'Vòng tay chuông' },
+        alibi: 'Nói mình chuẩn bị nước sau sân khấu.',
+        truthStatement: 'Tôi đứng ở cửa phòng đạo cụ xếp đạo cụ cho màn chào khán giả.',
+        lieStatement: 'Tôi hoàn toàn không biết lối tắt đằng sau tấm rèm nhung đỏ!',
+        contradictionLabel: 'Mảnh vụn bánh quy ở lối tắt rèm',
+        contradictionClue: 'MÂU THUẪN: Dọc lối tắt kín sau rèm có vệt mùi bánh quy bơ rơi vãi!',
+        mapPos: { roomId: 'r1', x: 420, y: 185 },
+      },
+      {
+        id: 'hall_5', name: 'Anh Tiến Đạt', role: 'Quay phim sự kiện', avatarKey: 'hall_camera', color: '#4F46E5',
+        attributes: { location: 'Phòng điều khiển', item: 'Tập kịch bản bìa vàng', trace: 'Phấn má hồng', timeSlot: '20:46 – 20:48', accessory: 'Nơ cổ đỏ' },
+        alibi: 'Nói mình thay pin máy quay.',
+        truthStatement: 'Tôi quay từ góc cao trên ban công phòng điều khiển.',
+        lieStatement: 'Thẻ nhớ máy quay bị hỏng nên đoạn 10 giây tối không còn lưu gì!',
+        contradictionLabel: '10 giây bị xóa thủ công khỏi thẻ nhớ',
+        contradictionClue: 'MÂU THUẪN: Kiểm tra thẻ nhớ cho thấy đoạn phim bị XÓA TAY chứ không hề lỗi pin!',
+        mapPos: { roomId: 'r3', x: 1445, y: 405 },
+      },
+      {
+        id: 'hall_6', name: 'Cô Diệu Linh', role: 'Tổng quản sân khấu', avatarKey: 'hall_coord', color: '#0369A1',
+        attributes: { location: 'Phòng hóa trang', item: 'Quạt lụa gấp', trace: 'Mùi bánh quy bơ', timeSlot: '20:42 – 20:44', accessory: 'Dây đeo bộ đàm' },
+        alibi: 'Nói mình điểm danh đội múa.',
+        truthStatement: 'Tôi đứng cạnh bàn tổng đài bộ đàm kiểm tra màn kế tiếp.',
+        lieStatement: 'Bản tổng phổ mới tôi không hề biết được cất trong rương đạo cụ!',
+        contradictionLabel: 'Chữ ký mượn bản tổng phổ chiều qua',
+        contradictionClue: 'MÂU THUẪN: Phiếu ký nhận cho thấy cô Diệu Linh vừa mở rương lấy bản tổng phổ chiều nay!',
+        mapPos: { roomId: 'r5', x: 705, y: 870 },
+      },
+    ],
+  },
+];

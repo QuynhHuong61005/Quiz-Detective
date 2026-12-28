@@ -1,0 +1,189 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Teacher {
+  id           String        @id @default(cuid())
+  email        String        @unique
+  passwordHash String
+  name         String
+  school       String?
+  createdAt    DateTime      @default(now())
+  quizSets     QuizSet[]
+  sessions     GameSession[]
+}
+
+model QuizSet {
+  id          String        @id @default(cuid())
+  title       String
+  description String        @default("")
+  subject     String        @default("Tổng hợp")
+  grade       String        @default("Tất cả")
+  topic       String        @default("Ôn tập chung")
+  difficulty  String        @default("MEDIUM") // EASY | MEDIUM | HARD
+  isBuiltin   Boolean       @default(false)
+  isPublic    Boolean       @default(false)
+  cloneCount  Int           @default(0)
+  teacherId   String?
+  teacher     Teacher?      @relation(fields: [teacherId], references: [id], onDelete: SetNull)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  questions   Question[]
+  sessions    GameSession[]
+
+  @@index([isBuiltin, isPublic])
+  @@index([subject, grade])
+  @@index([teacherId])
+}
+
+model Question {
+  id               String                @id @default(cuid())
+  quizSetId        String
+  quizSet          QuizSet               @relation(fields: [quizSetId], references: [id], onDelete: Cascade)
+  type             String                // SINGLE_CHOICE | MULTI_CHOICE | TRUE_FALSE | SHORT_ANSWER | ORDERING
+  prompt           String
+  options          Json                  // [{ id, text }]
+  correctAnswer    Json                  // string | string[]
+  ignoreDiacritics Boolean               @default(true)
+  timeLimitSec     Int?
+  explanation      String                @default("")
+  hintText         String                @default("")
+  isCalculation    Boolean               @default(false)
+  imageUrl         String?
+  source           String                @default("MANUAL")
+  aiReviewed       Boolean               @default(true)
+  orderIndex       Int                   @default(0)
+  createdAt        DateTime              @default(now())
+  answers          ParticipantAnswer[]
+  errorReports     QuestionErrorReport[]
+
+  @@index([quizSetId, orderIndex])
+}
+
+model DetectiveCase {
+  id                 String        @id @default(cuid())
+  slug               String        @unique
+  title              String
+  theme              String
+  summary            String
+  introStory         String
+  resolutionTemplate String
+  accentColor        String        @default("#1B2A4A")
+  attributes         Json          // DetectiveCaseAttributeDef[]
+  suspects           Json          // Suspect[]
+  metadata           Json?         // 2.0 murder mystery & 2D crime scene map data
+  createdAt          DateTime      @default(now())
+  sessions           GameSession[]
+}
+
+model DetectiveProfile {
+  id            String               @id @default(cuid())
+  code          String               @unique // TM-XXXX
+  displayName   String
+  xp            Int                  @default(0)
+  rankTitle     String               @default("Tập sự")
+  gamesPlayed   Int                  @default(0)
+  casesSolved   Int                  @default(0)
+  totalCorrect  Int                  @default(0)
+  totalAnswered Int                  @default(0)
+  badges        Json                 @default("[]") // string[] badge codes
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+  participants  SessionParticipant[]
+}
+
+model GameSession {
+  id             String                @id @default(cuid())
+  roomCode       String                @unique
+  quizSetId      String
+  quizSet        QuizSet               @relation(fields: [quizSetId], references: [id], onDelete: Cascade)
+  caseId         String
+  detectiveCase  DetectiveCase         @relation(fields: [caseId], references: [id], onDelete: Restrict)
+  hostTeacherId  String?
+  hostTeacher    Teacher?              @relation(fields: [hostTeacherId], references: [id], onDelete: SetNull)
+  isQuickHost    Boolean               @default(false)
+  mode           String                @default("INDIVIDUAL") // INDIVIDUAL | TEAM | SOLO
+  settings       Json                  // RoomSettings
+  culpritId      String
+  cluesPool      Json                  // ClueItem[]
+  status         String                @default("LOBBY") // LOBBY | INTRO | QUESTION | REVEAL | ACCUSATION | FINISHED
+  createdAt      DateTime              @default(now())
+  finishedAt     DateTime?
+  participants   SessionParticipant[]
+  answers        ParticipantAnswer[]
+  errorReports   QuestionErrorReport[]
+
+  @@index([hostTeacherId])
+  @@index([roomCode])
+  @@index([status])
+}
+
+model SessionParticipant {
+  id                  String              @id @default(cuid())
+  sessionId           String
+  session             GameSession         @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  participantToken    String
+  displayName         String
+  teamId              String?
+  teamName            String?
+  detectiveProfileId  String?
+  detectiveProfile    DetectiveProfile?   @relation(fields: [detectiveProfileId], references: [id], onDelete: SetNull)
+  score               Int                 @default(0)
+  correctCount        Int                 @default(0)
+  wrongCount          Int                 @default(0)
+  totalResponseTimeMs Int                 @default(0)
+  isStruckOut         Boolean             @default(false)
+  needsExtraTime      Boolean             @default(false)
+  magnifierUsed       Boolean             @default(false)
+  tabSwitchCount      Int                 @default(0)
+  accusationSuspectId String?
+  accusationCorrect   Boolean?
+  accusationBonus     Int                 @default(0)
+  clueIds             Json                @default("[]")
+  finalRank           Int?
+  createdAt           DateTime            @default(now())
+  answers             ParticipantAnswer[]
+
+  @@unique([sessionId, participantToken])
+  @@index([sessionId])
+}
+
+model ParticipantAnswer {
+  id              String             @id @default(cuid())
+  sessionId       String
+  session         GameSession        @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  participantId   String
+  participant     SessionParticipant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  questionId      String
+  question        Question           @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  submittedAnswer Json
+  isCorrect       Boolean
+  responseTimeMs  Int
+  pointsEarned    Int                @default(0)
+  speedBonus      Int                @default(0)
+  clueIdUnlocked  String?
+  usedMagnifier   Boolean            @default(false)
+  answeredAt      DateTime           @default(now())
+
+  @@unique([participantId, questionId])
+  @@index([sessionId, questionId])
+}
+
+model QuestionErrorReport {
+  id          String      @id @default(cuid())
+  sessionId   String
+  session     GameSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  questionId  String
+  question    Question    @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  playerName  String
+  note        String      @default("")
+  resolved    Boolean     @default(false)
+  createdAt   DateTime    @default(now())
+
+  @@index([sessionId])
+}

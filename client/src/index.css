@@ -1,0 +1,89 @@
+@import 'katex/dist/katex.min.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    font-family: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+    background-color: #faf6ee;
+    color: #1f2937;
+  }
+
+  body {
+    min-height: 100vh;
+    background-color: #faf6ee;
+    background-image:
+      radial-gradient(rgba(27, 42, 74, 0.045) 1px, transparent 1px),
+      linear-gradient(180deg, rgba(254, 243, 199, 0.25) 0%, rgba(250, 246, 238, 0) 240px);
+    background-size: 22px 22px, 100% 100%;
+  }
+
+  /* Accessibility font scaling */
+  html[data-font-scale='md'] {
+    font-size: 16px;
+  }
+  html[data-font-scale='lg'] {
+    font-size: 18px;
+  }
+  html[data-font-scale='xl'] {
+    font-size: 20px;
+  }
+
+  /* High contrast mode */
+  html[data-contrast='high'] body {
+    background: #ffffff;
+    background-image: none;
+    color: #000000;
+  }
+  html[data-contrast='high'] .dossier-card {
+    background: #ffffff;
+    border-color: #000000;
+    border-width: 2.5px;
+    box-shadow: none;
+  }
+}
+
+@layer components {
+  .dossier-card {
+    @apply bg-paper border-2 border-navy/15 rounded-2xl shadow-dossier;
+  }
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-bold bg-navy text-paper shadow-[0_3px_0_#0f182c] hover:bg-navy-light active:translate-y-[2px] active:shadow-[0_1px_0_#0f182c] transition disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+  .btn-amber {
+    @apply inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-bold bg-amberx text-white shadow-[0_3px_0_#92400e] hover:brightness-105 active:translate-y-[2px] active:shadow-[0_1px_0_#92400e] transition disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+  .btn-stamp {
+    @apply inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-bold bg-stamp text-white shadow-[0_3px_0_#7f1d1d] hover:brightness-105 active:translate-y-[2px] active:shadow-[0_1px_0_#7f1d1d] transition disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+  .btn-teal {
+    @apply inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-bold bg-clue text-white shadow-[0_3px_0_#115e59] hover:brightness-105 active:translate-y-[2px] active:shadow-[0_1px_0_#115e59] transition disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+  .btn-outline {
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-semibold border-2 border-navy/25 bg-paper text-navy hover:bg-paper-dark active:translate-y-[1px] transition disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+  .input-field {
+    @apply w-full rounded-xl border-2 border-navy/20 bg-white px-3.5 py-2.5 text-ink placeholder:text-slate-400 focus:outline-none focus:border-amberx focus:ring-2 focus:ring-amberx/25 transition;
+  }
+  .stamp-badge {
+    @apply inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-extrabold tracking-wide uppercase border;
+  }
+}
+
+/* Stamp animation for eliminated suspect */
+.eliminated-stamp {
+  transform: rotate(-12deg);
+  border: 3px solid #b91c1c;
+  color: #b91c1c;
+  background: rgba(254, 226, 226, 0.9);
+  letter-spacing: 0.1em;
+}
+
+/* KaTeX responsive safety */
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25rem 0;
+}
