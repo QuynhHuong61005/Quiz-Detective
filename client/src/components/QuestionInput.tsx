@@ -101,7 +101,7 @@ export function QuestionInput({
             >
               <span
                 className={`w-9 h-9 rounded-xl flex items-center justify-center text-white font-black shrink-0 ${
-                  isPicked ? 'bg-amberx' : st.badge
+                  isPicked ? 'bg-marker !text-navy' : st.badge
                 }`}
               >
                 {question.type === 'TRUE_FALSE' ? (
@@ -113,7 +113,7 @@ export function QuestionInput({
               <span className="font-semibold text-base leading-snug flex-1">
                 <MathText text={opt.text} />
               </span>
-              {isPicked && <CheckCircle2 className="w-5 h-5 text-amberx shrink-0" />}
+              {isPicked && <CheckCircle2 className="w-5 h-5 text-marker shrink-0" />}
             </button>
           );
         })}
@@ -133,7 +133,7 @@ export function QuestionInput({
     };
     return (
       <div className="space-y-4">
-        <p className="text-xs font-bold uppercase tracking-wide text-clue bg-clue-light/60 px-3 py-1.5 rounded-lg inline-block">
+        <p className="text-xs font-bold text-clue bg-clue-light/60 px-3 py-1.5 rounded-lg inline-block">
           Chọn TẤT CẢ đáp án đúng rồi bấm Gửi
         </p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -231,7 +231,7 @@ export function QuestionInput({
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <p className="text-xs font-bold uppercase tracking-wide text-clue bg-clue-light/60 px-3 py-1.5 rounded-lg">
+        <p className="text-xs font-bold text-clue bg-clue-light/60 px-3 py-1.5 rounded-lg">
           Chạm theo đúng thứ tự (hoặc kéo thả / mũi tên lên xuống)
         </p>
         {orderIds.length > 0 && !disabled && (

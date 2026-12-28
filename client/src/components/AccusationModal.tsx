@@ -65,8 +65,8 @@ export function AccusationModal({
                   <SuspectAvatar suspect={s} size={50} />
                   <div className="min-w-0 flex-1">
                     <div className="font-bold text-navy text-sm">{s.name}</div>
-                    <div className="text-[11px] text-slate-500">{s.role}</div>
-                    <div className="text-[11px] italic text-slate-600 mt-1 line-clamp-2">
+                    <div className="text-xs text-slate-500">{s.role}</div>
+                    <div className="text-xs italic text-slate-600 mt-1 line-clamp-2">
                       “{suspectStatements[s.id] || s.truthStatement || s.alibi}”
                     </div>
                   </div>
@@ -92,7 +92,7 @@ export function AccusationModal({
                 <SuspectAvatar suspect={chosenSuspect} size={44} />
                 <div className="text-xs">
                   <div>
-                    Bạn đang buộc tội: <strong className="text-amberx">{chosenSuspect.name}</strong>
+                    Bạn đang buộc tội: <strong className="text-marker">{chosenSuspect.name}</strong>
                   </div>
                   <div className="italic text-slate-200 mt-0.5">
                     Lời khai: “{suspectStatements[chosenSuspect.id] || chosenSuspect.alibi}”

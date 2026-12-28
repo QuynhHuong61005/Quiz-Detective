@@ -47,45 +47,46 @@ export function getSuspectStatementsForMatch(
 }
 
 /**
- * Build the 4 evidence options for Step 2 of the Accusation Desk:
- * 1 correct contradiction evidence exposing the culprit's lie + 3 plausible distractors from other suspects.
+ * Build the evidence options for Step 2 of the Accusation Desk.
+ * One option per suspect: offering only a subset would give the answer away, because a
+ * suspect missing from the list could not be the culprit. Order depends on the case only,
+ * never on the culprit, so it carries no hint and survives reconnects.
  */
 export function buildAccusationEvidenceOptions(
   caseData: DetectiveCaseData,
   culpritId: string,
 ): AccusationEvidenceOption[] {
-  const culprit = caseData.suspects.find((s) => s.id === culpritId);
-  if (!culprit) return [];
+  if (!caseData.suspects.some((s) => s.id === culpritId)) return [];
 
-  const correctOption: AccusationEvidenceOption = {
-    id: `ev_${culprit.id}`,
-    label: culprit.contradictionLabel || `Mâu thuẫn lời khai của ${culprit.name}`,
+  const all: AccusationEvidenceOption[] = caseData.suspects.map((s) => ({
+    id: `ev_${s.id}`,
+    label: s.contradictionLabel || `Mâu thuẫn lời khai của ${s.name}`,
     description:
-      culprit.contradictionClue ||
-      `Bằng chứng hiện trường bác bỏ lời khai về ${culprit.attributes.location || 'vị trí'}.`,
-  };
+      s.contradictionClue ||
+      `Bằng chứng hiện trường bác bỏ lời khai về ${s.attributes.location || 'vị trí'}.`,
+  }));
 
-  const distractors: AccusationEvidenceOption[] = caseData.suspects
-    .filter((s) => s.id !== culpritId)
-    .slice(0, 3)
-    .map((s) => ({
-      id: `ev_${s.id}`,
-      label: s.contradictionLabel || `Chi tiết lời khai của ${s.name}`,
-      description:
-        s.contradictionClue ||
-        `Kiểm tra lại lời khai ngoại phạm về ${s.attributes.location || 'thời điểm xảy ra vụ án'}.`,
-    }));
-
-  // Deterministic order per culpritId so reconnects keep the same choices
-  const all = [correctOption, ...distractors];
   let hash = 0;
-  for (let i = 0; i < culpritId.length; i++) hash = (hash * 31 + culpritId.charCodeAt(i)) >>> 0;
+  for (const ch of caseData.id) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
   for (let i = all.length - 1; i > 0; i--) {
     hash = (hash * 1664525 + 1013904223) >>> 0;
     const j = hash % (i + 1);
     [all[i], all[j]] = [all[j], all[i]];
   }
   return all;
+}
+
+/**
+ * Copy of the case that is safe to send to players: without the true/false statement pair
+ * and contradiction notes, which would reveal the liar to anyone opening the browser tools.
+ */
+export function toPlayerCaseData(caseData: DetectiveCaseData): DetectiveCaseData {
+  return {
+    ...caseData,
+    suspects: caseData.suspects.map(
+      ({ truthStatement, lieStatement, contradictionLabel, contradictionClue, ...pub }) => pub,
+    ),
+  };
 }
 
 /**

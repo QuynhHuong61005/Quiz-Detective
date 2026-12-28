@@ -181,6 +181,15 @@ export function PlayRoomPage() {
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, [snap?.phase, participantToken, code]);
 
+  // Nothing should cover the result when the teacher ends the game
+  useEffect(() => {
+    if (snap?.phase !== 'FINISHED') return;
+    setShowNotebook(false);
+    setShowAccuseModal(false);
+    setTalkSuspect(null);
+    setActiveHotspot(null);
+  }, [snap?.phase]);
+
   // Countdown tick (Exploration global timer OR Classic question timer)
   useEffect(() => {
     const endAt = snap?.phase === 'EXPLORING' ? snap.explorationEndsAt : snap?.playerEndsAt;
@@ -412,7 +421,7 @@ export function PlayRoomPage() {
         <div className="flex justify-end"><AccessibilityBar compact /></div>
         <div className="dossier-card p-6 bg-paper space-y-5">
           <div className="text-center space-y-1">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-navy text-amberx text-xs font-black tracking-[0.18em]">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-marker text-navy text-sm font-black tracking-[0.12em]">
               <Search className="w-3.5 h-3.5" /> {code}
             </div>
             <h1 className="font-display font-black text-navy text-2xl">
@@ -486,38 +495,53 @@ export function PlayRoomPage() {
   const needToAccuse = Math.ceil(snap.totalQuestions * 0.5);
   const filteredPeers = livePeers.filter((p) => p.id !== snap.me.id);
 
-  return (
-    <div className="min-h-screen bg-parchment pb-10">
-      {/* Compact mobile status header */}
-      <div className="sticky top-0 z-20 bg-navy text-white px-3 py-2.5 shadow-md">
-        <div className="max-w-5xl mx-auto flex items-center justify-between gap-2">
+  // Also shown over the full-screen map, where the page timer is covered
+  const statusBar = (withTimer: boolean) => (
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="font-black text-amberx text-base shrink-0">{snap.me.score}đ</span>
+            <span className="font-black text-marker text-base shrink-0">{snap.me.score}đ</span>
             <span className="text-xs truncate font-semibold">{snap.me.displayName}</span>
             {snap.gameFormat === 'EXPLORATION' && (
-              <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-lg bg-clue/80">
+              <span className="hidden sm:inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-lg bg-clue/80">
                 ✓ {solvedCount}/{snap.totalQuestions}
               </span>
             )}
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            {withTimer && (
+              <span className={`inline-flex items-center gap-1 text-sm font-bold px-2 py-0.5 rounded-lg tabular-nums ${timeLeft <= 60 ? 'bg-stamp text-white' : 'bg-white/15'}`}>
+                <Clock className="w-4 h-4" /> {snap.paused ? 'Tạm dừng' : formatTimer(timeLeft)}
+              </span>
+            )}
+            {withTimer && snap.me.eligibleToAccuse && (
+              <button type="button" onClick={() => setShowAccuseModal(true)} className="px-2.5 py-1 rounded-lg bg-stamp text-white text-xs font-bold">
+                Buộc tội
+              </button>
+            )}
             {snap.gameFormat === 'EXPLORATION' && (
-              <span className="inline-flex items-center gap-1 text-[11px] font-black px-2 py-0.5 rounded-lg bg-amberx/25 border border-amberx/50 text-amber-200">
+              <span className="inline-flex items-center gap-1 text-xs font-black px-2 py-0.5 rounded-lg bg-amberx/25 border border-amberx/50 text-amber-200">
                 <KeyRound className="w-3 h-3" /> {snap.me.keysHeld}
               </span>
             )}
-            <span className="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-white/15">
+            <span className="text-xs font-bold px-2 py-0.5 rounded-lg bg-white/15">
               Lỗi {snap.me.wrongCount}/{snap.maxMistakes}
             </span>
             <button
               type="button"
               onClick={() => setShowNotebook(true)}
-              className="px-2.5 py-1 rounded-lg bg-amberx text-white text-xs font-extrabold inline-flex items-center gap-1"
+              className="px-2.5 py-1 rounded-lg bg-marker text-navy text-xs font-bold inline-flex items-center gap-1"
             >
               <BookOpen className="w-3.5 h-3.5" /> {snap.clues.length}
             </button>
           </div>
         </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-parchment pb-10">
+      {/* Compact mobile status header */}
+      <div className="sticky top-0 z-20 bg-navy text-white px-3 py-2.5 shadow-md">
+        <div className="max-w-5xl mx-auto">{statusBar(false)}</div>
       </div>
 
       <div className="max-w-5xl mx-auto px-3 py-4 space-y-4">
@@ -620,7 +644,7 @@ export function PlayRoomPage() {
                   <button
                     type="button"
                     onClick={() => setShowAccuseModal(true)}
-                    className="px-3 py-1.5 rounded-lg bg-amberx text-white font-black text-xs"
+                    className="px-3 py-1.5 rounded-lg bg-marker text-navy font-black text-xs"
                   >
                     Buộc tội ngay!
                   </button>
@@ -638,12 +662,18 @@ export function PlayRoomPage() {
                 myName={snap.me.displayName}
                 keysHeld={snap.me.keysHeld}
                 eligibleToAccuse={snap.me.eligibleToAccuse}
-                paused={snap.paused}
+                paused={Boolean(snap.paused || activeHotspot || talkSuspect || showAccuseModal || showNotebook)}
+                hud={statusBar(true)}
+                message={connected ? toast : 'Mất kết nối, đang tự kết nối lại.'}
                 onMove={handleMove}
                 onInteractHotspot={handleOpenHotspot}
                 onCollectKey={handleCollectKey}
                 onUnlockHotspot={handleUnlockHotspot}
-                onOpenAccusation={() => setShowAccuseModal(true)}
+                onOpenAccusation={() =>
+                  snap.me.eligibleToAccuse
+                    ? setShowAccuseModal(true)
+                    : showToast(`Cần giải đúng ít nhất ${Math.ceil(snap.totalQuestions / 2)}/${snap.totalQuestions} chứng cứ trước khi buộc tội.`)
+                }
                 onTalkSuspect={(s) => setTalkSuspect(s)}
               />
             </div>
@@ -764,7 +794,7 @@ export function PlayRoomPage() {
               <div className="flex items-center gap-3">
                 <SuspectAvatar suspect={snap.culpritReveal.culprit} size={68} />
                 <div>
-                  <div className="text-xs font-extrabold uppercase text-amberx">
+                  <div className="text-sm font-bold text-marker">
                     {snap.me.accusationCorrect
                       ? `BẠN PHÁ ÁN THÀNH CÔNG! ${snap.me.accusationBonus > 0 ? '+200đ' : '(Danh hiệu kiên cường)'}`
                       : 'KẾT THÚC VỤ ÁN'}
@@ -782,24 +812,24 @@ export function PlayRoomPage() {
               <p className="text-xs text-slate-200">{snap.culpritReveal.resolutionText}</p>
               <div className="grid grid-cols-3 gap-2 text-center pt-1">
                 <div className="bg-white/10 rounded-xl p-2.5">
-                  <div className="font-black text-xl text-amberx">#{snap.me.rank}</div>
-                  <div className="text-[10px] text-slate-300">Hạng của bạn</div>
+                  <div className="font-black text-xl text-marker">#{snap.me.rank}</div>
+                  <div className="text-xs text-slate-300">Hạng của bạn</div>
                 </div>
                 <div className="bg-white/10 rounded-xl p-2.5">
                   <div className="font-black text-xl">{snap.me.score}</div>
-                  <div className="text-[10px] text-slate-300">Điểm</div>
+                  <div className="text-xs text-slate-300">Điểm</div>
                 </div>
                 <div className="bg-white/10 rounded-xl p-2.5">
                   <div className="font-black text-xl text-emerald-400">
                     {snap.me.correctCount}/{snap.totalQuestions}
                   </div>
-                  <div className="text-[10px] text-slate-300">Câu đúng</div>
+                  <div className="text-xs text-slate-300">Câu đúng</div>
                 </div>
               </div>
               {snap.me.earnedBadges && snap.me.earnedBadges.length > 0 && (
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   {snap.me.earnedBadges.map((b) => (
-                    <span key={b.code} className="px-2.5 py-1 rounded-full bg-amberx/25 border border-amberx text-amber-200 text-[11px] font-bold inline-flex items-center gap-1">
+                    <span key={b.code} className="px-2.5 py-1 rounded-full bg-amberx/25 border border-amberx text-amber-200 text-xs font-bold inline-flex items-center gap-1">
                       <Award className="w-3 h-3" /> {b.icon} {b.name}
                     </span>
                   ))}

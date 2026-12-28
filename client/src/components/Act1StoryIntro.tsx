@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Volume2, VolumeX, RotateCcw, Clock, MapPin, User } from 'lucide-react';
 import type { DetectiveCaseData } from '@shared/types';
+import { caseCover } from '../lib/covers';
 import { SuspectAvatar } from './SuspectAvatar';
 
 interface Act1StoryIntroProps {
@@ -77,10 +78,13 @@ export function Act1StoryIntro({
 
   return (
     <div className="space-y-5 max-w-5xl mx-auto">
-      <div className="dossier-card p-6 sm:p-8 bg-navy text-white space-y-5 relative overflow-hidden">
+      <div className="dossier-card bg-navy text-white relative overflow-hidden">
+        <img src={caseCover(caseData.slug)} alt="" className="absolute inset-0 w-full h-full object-cover" />
+        <div className="absolute inset-0" style={{ background: 'linear-gradient(90deg, rgba(10,17,23,.94) 0%, rgba(10,17,23,.86) 55%, rgba(10,17,23,.55) 100%)' }} />
+        <div className="relative p-6 sm:p-8 space-y-5">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <span className="stamp-badge bg-stamp text-white border-stamp">
-            HỒI 1 • HỒ SƠ ÁN MẠNG
+            Hồ sơ vụ án
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -95,7 +99,7 @@ export function Act1StoryIntro({
               }}
               className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold inline-flex items-center gap-1.5"
             >
-              {voiceEnabled ? <Volume2 className="w-4 h-4 text-amberx" /> : <VolumeX className="w-4 h-4" />}
+              {voiceEnabled ? <Volume2 className="w-4 h-4 text-marker" /> : <VolumeX className="w-4 h-4" />}
               {voiceEnabled ? 'Đang đọc tiếng Việt' : 'Bật đọc giọng nói'}
             </button>
             <button
@@ -108,7 +112,7 @@ export function Act1StoryIntro({
           </div>
         </div>
 
-        <h1 className="font-display font-black text-3xl sm:text-4xl text-amberx">
+        <h1 className="font-display font-black text-4xl sm:text-6xl leading-none">
           {caseData.title}
         </h1>
 
@@ -117,21 +121,21 @@ export function Act1StoryIntro({
           <div className="p-3 rounded-xl bg-white/10 flex items-center gap-2">
             <User className="w-4 h-4 text-red-300 shrink-0" />
             <div>
-              <div className="text-slate-300 uppercase font-bold text-[10px]">Nạn nhân</div>
+              <div className="text-slate-300 text-xs">Nạn nhân</div>
               <div className="font-bold text-white">{caseData.victimName || 'Chưa rõ'}</div>
             </div>
           </div>
           <div className="p-3 rounded-xl bg-white/10 flex items-center gap-2">
-            <Clock className="w-4 h-4 text-amberx shrink-0" />
+            <Clock className="w-4 h-4 text-marker shrink-0" />
             <div>
-              <div className="text-slate-300 uppercase font-bold text-[10px]">Thời điểm</div>
+              <div className="text-slate-300 text-xs">Thời điểm</div>
               <div className="font-bold text-white">{caseData.crimeTime || 'Đêm qua'}</div>
             </div>
           </div>
           <div className="p-3 rounded-xl bg-white/10 flex items-center gap-2">
             <MapPin className="w-4 h-4 text-emerald-300 shrink-0" />
             <div>
-              <div className="text-slate-300 uppercase font-bold text-[10px]">Hiện trường</div>
+              <div className="text-slate-300 text-xs">Hiện trường</div>
               <div className="font-bold text-white">{caseData.crimeLocation || caseData.theme}</div>
             </div>
           </div>
@@ -142,7 +146,7 @@ export function Act1StoryIntro({
           {scriptLines.slice(0, visibleLines).map((line, i) => (
             <p
               key={i}
-              className={`text-base sm:text-lg leading-relaxed transition-opacity duration-500 ${
+              className={`text-base sm:text-lg leading-relaxed max-w-[62ch] transition-opacity duration-500 ${
                 i === visibleLines - 1 ? 'text-amber-100 font-semibold' : 'text-slate-200'
               }`}
             >
@@ -153,7 +157,7 @@ export function Act1StoryIntro({
             <button
               type="button"
               onClick={() => setVisibleLines(scriptLines.length)}
-              className="text-xs font-bold text-amberx underline"
+              className="text-xs font-bold text-marker underline"
             >
               Hiện toàn bộ lời dẫn ngay
             </button>
@@ -161,6 +165,7 @@ export function Act1StoryIntro({
         </div>
 
         {actionSlot && <div className="pt-2">{actionSlot}</div>}
+        </div>
       </div>
 
       {/* Suspects initial statements */}
@@ -170,7 +175,7 @@ export function Act1StoryIntro({
             Lời khai ban đầu của 6 nghi phạm
           </h2>
           <span className="stamp-badge bg-stamp-light text-stamp border-stamp/30">
-            Cảnh báo: 1 kẻ đang nói dối!
+            Một người đang nói dối
           </span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -180,7 +185,7 @@ export function Act1StoryIntro({
                 <SuspectAvatar suspect={s} size={44} />
                 <div className="min-w-0">
                   <div className="font-bold text-navy text-sm truncate">{s.name}</div>
-                  <div className="text-[11px] text-slate-500 truncate">{s.role}</div>
+                  <div className="text-xs text-slate-500 truncate">{s.role}</div>
                 </div>
               </div>
               <p className="text-xs text-slate-700 italic leading-relaxed">

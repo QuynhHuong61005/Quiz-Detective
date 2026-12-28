@@ -48,11 +48,11 @@ export function DetectiveProfilePage() {
   return (
     <div className="max-w-3xl mx-auto px-4 py-8 space-y-6">
       <div className="dossier-card p-6 bg-paper space-y-4">
-        <h1 className="font-display font-black text-navy text-2xl flex items-center gap-2">
-          <Award className="w-6 h-6 text-amberx" /> Hồ sơ Mã Thám tử
+        <h1 className="font-display font-black text-navy text-4xl flex items-center gap-2">
+          <Award className="w-6 h-6 text-amberx" /> Cấp bậc thám tử
         </h1>
         <p className="text-sm text-slate-600">
-          Không cần email hay mật khẩu — chỉ cần nhập Mã Thám tử ngắn (VD: <code className="bg-paper-dark px-1.5 rounded font-bold">TM-7K9A</code>) để giữ nguyên cấp bậc, huy hiệu và lịch sử tiến bộ trên mọi thiết bị!
+          Không cần email hay mật khẩu. Nhập Mã Thám tử (VD: <code className="bg-paper-dark px-1.5 rounded font-bold">TM-7K9A</code>) để giữ nguyên cấp bậc, huy hiệu và lịch sử tiến bộ trên mọi thiết bị!
         </p>
 
         <form
@@ -83,7 +83,7 @@ export function DetectiveProfilePage() {
           <div className="dossier-card p-6 bg-navy text-white space-y-4">
             <div className="flex items-center justify-between flex-wrap gap-3">
               <div>
-                <div className="text-xs font-bold uppercase tracking-widest text-amberx">
+                <div className="text-sm font-bold text-marker">
                   {profile.code}
                 </div>
                 <h2 className="font-display font-black text-3xl">{profile.displayName}</h2>
@@ -92,7 +92,7 @@ export function DetectiveProfilePage() {
                 </div>
               </div>
               <div className="text-right">
-                <div className="text-3xl font-black text-amberx">{profile.xp} XP</div>
+                <div className="text-3xl font-black text-marker">{profile.xp} XP</div>
                 <div className="text-xs text-slate-300">
                   {profile.rank.nextMinXp
                     ? `Còn ${profile.rank.nextMinXp - profile.xp} XP lên cấp tiếp`
@@ -103,26 +103,26 @@ export function DetectiveProfilePage() {
 
             <div className="h-3 rounded-full bg-white/15 overflow-hidden">
               <div
-                className="h-full bg-amberx transition-all duration-500"
+                className="h-full bg-marker transition-all duration-500"
                 style={{ width: `${progressPct}%` }}
               />
             </div>
 
             <div className="grid grid-cols-3 gap-3 text-center pt-2">
               <div className="rounded-xl bg-white/10 p-3">
-                <Trophy className="w-4 h-4 text-amberx mx-auto mb-1" />
+                <Trophy className="w-4 h-4 text-marker mx-auto mb-1" />
                 <div className="font-black text-xl">{profile.gamesPlayed}</div>
-                <div className="text-[11px] text-slate-300">Ván đã chơi</div>
+                <div className="text-xs text-slate-300">Ván đã chơi</div>
               </div>
               <div className="rounded-xl bg-white/10 p-3">
                 <Target className="w-4 h-4 text-emerald-400 mx-auto mb-1" />
                 <div className="font-black text-xl">{profile.casesSolved}</div>
-                <div className="text-[11px] text-slate-300">Vụ án phá đúng</div>
+                <div className="text-xs text-slate-300">Vụ án phá đúng</div>
               </div>
               <div className="rounded-xl bg-white/10 p-3">
                 <TrendingUp className="w-4 h-4 text-sky-300 mx-auto mb-1" />
                 <div className="font-black text-xl">{profile.avgAccuracy}%</div>
-                <div className="text-[11px] text-slate-300">Độ chính xác</div>
+                <div className="text-xs text-slate-300">Độ chính xác</div>
               </div>
             </div>
           </div>

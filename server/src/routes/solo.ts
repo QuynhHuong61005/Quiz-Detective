@@ -8,6 +8,7 @@ import {
   generateCaseClues,
   getSuspectStatementsForMatch,
   pickRandomCulprit,
+  toPlayerCaseData,
 } from '../../../shared/detectiveEngine';
 import {
   calculateQuestionPoints,
@@ -45,6 +46,7 @@ interface SoloState {
   hotspotAssignments: Array<{ hotspot: MapHotspotDef; questionId: string; questionNumber: number }>;
   solvedQuestionIds: string[];
   lockedQuestionUntil: Record<string, number>;
+  openedAt: Record<string, number>; // server clock, per question
   collectedKeySpotIds: string[];
   keyedSpotIds: string[]; // server-only secret key locations
   keysHeld: number;
@@ -212,6 +214,7 @@ router.post('/start', async (req, res) => {
     hotspotAssignments,
     solvedQuestionIds: [],
     lockedQuestionUntil: {},
+    openedAt: {},
     collectedKeySpotIds: [],
     keyedSpotIds,
     keysHeld: 0,
@@ -239,7 +242,7 @@ router.post('/start', async (req, res) => {
   res.status(201).json({
     soloId: id,
     quizTitle: state.quizTitle,
-    caseData: state.caseData,
+    caseData: toPlayerCaseData(state.caseData),
     suspectStatements,
     evidenceOptions,
     maxMistakes: state.maxMistakes,
@@ -272,6 +275,9 @@ router.post('/:id/open-hotspot', (req, res) => {
     });
     return;
   }
+  // The clock starts on the first look, so closing and reopening cannot reset the speed bonus
+  st.openedAt[assigned.questionId] ??= Date.now();
+
   const q = st.questions.find((qq) => qq.id === assigned.questionId)!;
   const options =
     q.type === 'SINGLE_CHOICE' || q.type === 'MULTI_CHOICE' || q.type === 'ORDERING'
@@ -327,10 +333,25 @@ router.post('/:id/answer-hotspot', (req, res) => {
     return;
   }
   const q = st.questions.find((qq) => qq.id === assigned.questionId)!;
+  if (st.solvedQuestionIds.includes(q.id)) {
+    res.status(400).json({ error: 'Bạn đã giải mã điểm chứng cứ này rồi.' });
+    return;
+  }
+  const lockedUntil = st.lockedQuestionUntil[q.id] || 0;
+  if (lockedUntil > Date.now()) {
+    res.status(423).json({ error: 'Điểm chứng cứ đang bị khóa!', lockedUntilMs: lockedUntil });
+    return;
+  }
+  if (!st.openedAt[q.id]) {
+    res.status(400).json({ error: 'Hãy mở điểm chứng cứ trước khi trả lời.' });
+    return;
+  }
+
   const submitted = req.body?.answer;
-  const responseTimeMs = Math.max(300, Number(req.body?.responseTimeMs || 5000));
-  const isCorrect = gradeAnswer(q, submitted);
   const limitMs = (q.timeLimitSec || (q.isCalculation ? 45 : 30)) * 1000;
+  const responseTimeMs = Math.max(300, Math.min(Date.now() - st.openedAt[q.id], limitMs * 3));
+  delete st.openedAt[q.id];
+  const isCorrect = gradeAnswer(q, submitted);
   const { pointsEarned, speedBonus } = calculateQuestionPoints(
     isCorrect,
     responseTimeMs,
@@ -434,6 +455,11 @@ router.post('/:id/unlock-hotspot', (req, res) => {
     res.status(404).json({ error: 'Không tìm thấy điểm chứng cứ.' });
     return;
   }
+  if ((st.lockedQuestionUntil[assigned.questionId] || 0) <= Date.now()) {
+    delete st.lockedQuestionUntil[assigned.questionId];
+    res.json({ ok: true, stats: buildSoloMeta(st) }); // lock already expired: keep the key
+    return;
+  }
   st.keysHeld -= 1;
   delete st.lockedQuestionUntil[assigned.questionId];
   res.json({ ok: true, stats: buildSoloMeta(st) });
@@ -446,23 +472,35 @@ router.post('/:id/accuse', async (req, res) => {
     return;
   }
 
+  if (st.finished) {
+    res.status(400).json({ error: 'Vụ án này đã khép lại. Hãy bắt đầu ván mới.' });
+    return;
+  }
+
   const suspectId = req.body?.suspectId ? String(req.body.suspectId) : null;
   const evidenceId = req.body?.evidenceId ? String(req.body.evidenceId) : null;
   const eligible = isEligibleToAccuse(st.solvedQuestionIds.length, st.questions.length);
 
-  let culpritCorrect = false;
-  let evidenceCorrect = false;
+  if (!eligible) {
+    res.status(400).json({
+      error: `Cần giải đúng ít nhất ${Math.ceil(st.questions.length * 0.5)}/${st.questions.length} chứng cứ trước khi buộc tội.`,
+    });
+    return;
+  }
+  if (!suspectId || !st.caseData.suspects.some((s) => s.id === suspectId)) {
+    res.status(400).json({ error: 'Hãy chọn một nghi phạm.' });
+    return;
+  }
 
-  if (eligible && suspectId) {
-    st.accusationSuspectId = suspectId;
-    st.accusationEvidenceId = evidenceId;
-    culpritCorrect = suspectId === st.culpritId;
-    evidenceCorrect = evidenceId ? evidenceId === `ev_${st.culpritId}` : true;
-    st.accusationCorrect = culpritCorrect && evidenceCorrect;
-    if (st.accusationCorrect && !st.isStruckOut) {
-      st.accusationBonus = 200;
-      st.score += 200;
-    }
+  const culpritCorrect = suspectId === st.culpritId;
+  const evidenceCorrect = evidenceId === `ev_${st.culpritId}`;
+
+  st.accusationSuspectId = suspectId;
+  st.accusationEvidenceId = evidenceId;
+  st.accusationCorrect = culpritCorrect && evidenceCorrect;
+  if (st.accusationCorrect && !st.isStruckOut) {
+    st.accusationBonus = 200;
+    st.score += 200;
   }
   st.finished = true;
 

@@ -30,6 +30,7 @@ import { MathText } from '../components/MathText';
 import { QuestionInput } from '../components/QuestionInput';
 import { DetectiveNotebook } from '../components/DetectiveNotebook';
 import { SuspectAvatar } from '../components/SuspectAvatar';
+import { CasePicker } from '../components/CasePicker';
 import { AvatarPicker } from '../components/AvatarPicker';
 import { Act1StoryIntro } from '../components/Act1StoryIntro';
 import { CrimeSceneMap } from '../components/CrimeSceneMap';
@@ -45,7 +46,7 @@ export function SoloPlayPage() {
   const [quizzes, setQuizzes] = useState<any[]>([]);
   const [cases, setCases] = useState<DetectiveCaseData[]>([]);
   const [selectedQuizId, setSelectedQuizId] = useState(params.get('quizId') || '');
-  const [selectedCaseId, setSelectedCaseId] = useState('');
+  const [selectedCaseId, setSelectedCaseId] = useState(params.get('caseId') || '');
   const [displayName, setDisplayName] = useState('');
   const [avatarId, setAvatarId] = useState('classic');
 
@@ -89,7 +90,7 @@ export function SoloPlayPage() {
     });
     apiFetch('/api/cases').then((r) => {
       setCases(r.cases);
-      if (r.cases[0]) setSelectedCaseId(r.cases[0].id);
+      if (!r.cases.some((c: DetectiveCaseData) => c.id === selectedCaseId) && r.cases[0]) setSelectedCaseId(r.cases[0].id);
     });
   }, []);
 
@@ -215,10 +216,17 @@ export function SoloPlayPage() {
   };
 
   const handleAccuse = async (suspectId: string, evidenceId: string) => {
-    const res = await apiFetch(`/api/solo/${soloId}/accuse`, {
-      method: 'POST',
-      body: JSON.stringify({ suspectId, evidenceId }),
-    });
+    let res: any;
+    try {
+      res = await apiFetch(`/api/solo/${soloId}/accuse`, {
+        method: 'POST',
+        body: JSON.stringify({ suspectId, evidenceId }),
+      });
+    } catch (err: any) {
+      setShowAccuse(false);
+      showToast(err.message);
+      return;
+    }
     setShowAccuse(false);
     setFinalResult(res);
     playTone(res.accusationCorrect ? 'win' : 'wrong', soundEnabled);
@@ -230,12 +238,7 @@ export function SoloPlayPage() {
       <div className="max-w-3xl mx-auto px-4 py-8 space-y-6">
         <div className="dossier-card p-6 bg-paper space-y-5">
           <div>
-            <span className="stamp-badge bg-clue-light text-clue border-clue/30 mb-1">
-              Tự luyện Khám phá 2D
-            </span>
-            <h1 className="font-display font-black text-navy text-3xl flex items-center gap-2">
-              <Compass className="w-7 h-7 text-clue" /> Tự điều tra hiện trường
-            </h1>
+            <h1 className="font-display font-black text-navy text-4xl">Tự điều tra</h1>
             <p className="text-sm text-slate-600 mt-1">
               Đọc hồ sơ án mạng, tự điều khiển nhân vật đi tìm chứng cứ và chìa khóa ẩn, suy luận mâu thuẫn lời khai để tìm hung thủ!
             </p>
@@ -258,23 +261,11 @@ export function SoloPlayPage() {
             </select>
           </div>
           <div>
-            <label className="text-xs font-bold text-slate-700 mb-1.5 block">Chọn vụ án mạng</label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {cases.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => setSelectedCaseId(c.id)}
-                  className={`p-3 rounded-xl border-2 text-left transition ${selectedCaseId === c.id ? 'border-stamp bg-stamp-light/40' : 'border-navy/15 bg-white hover:border-navy/35'}`}
-                >
-                  <div className="font-bold text-navy text-sm">{c.title}</div>
-                  <div className="text-xs text-slate-600 line-clamp-2 mt-0.5">{c.summary}</div>
-                </button>
-              ))}
-            </div>
+            <label className="text-xs font-bold text-slate-700 mb-1.5 block">Chọn vụ án</label>
+            <CasePicker cases={cases} value={selectedCaseId} onChange={setSelectedCaseId} />
           </div>
-          <button type="button" onClick={handleStart} disabled={!selectedQuizId || !selectedCaseId} className="btn-teal w-full text-base !py-3.5">
-            <Search className="w-5 h-5" /> Mở hồ sơ Hồi 1!
+          <button type="button" onClick={handleStart} disabled={!selectedQuizId || !selectedCaseId} className="btn-amber w-full text-lg !py-3.5">
+            Mở hồ sơ vụ án
           </button>
         </div>
       </div>
@@ -290,7 +281,7 @@ export function SoloPlayPage() {
           introStartedAt={introStartedAt}
           actionSlot={
             <button type="button" onClick={() => setStage('EXPLORING')} className="btn-amber text-lg !px-8 !py-3.5">
-              <Play className="w-5 h-5" /> Bước vào hiện trường 2D!
+              <Play className="w-5 h-5" /> Vào hiện trường
             </button>
           }
         />
@@ -298,26 +289,30 @@ export function SoloPlayPage() {
     );
   }
 
-  return (
-    <div className="max-w-5xl mx-auto px-3 py-5 space-y-4">
-      <div className="dossier-card p-3.5 bg-navy text-white flex items-center justify-between gap-3 flex-wrap">
+  const statusBar = (
+      <div className="flex items-center justify-between gap-3 flex-wrap w-full">
         <div className="flex items-center gap-3 flex-wrap text-sm font-bold">
-          <span className="text-amberx">{score} điểm</span>
+          <span className="text-marker">{score} điểm</span>
           <span>Đúng: {correctCount}/{totalQ}</span>
           <span className="inline-flex items-center gap-1 text-amber-200"><KeyRound className="w-4 h-4" /> {keysHeld} chìa</span>
           <span>Lỗi: {wrongCount}/3</span>
         </div>
         <div className="flex items-center gap-2">
           {eligible && stage === 'EXPLORING' && (
-            <button type="button" onClick={() => setShowAccuse(true)} className="px-3 py-1.5 rounded-xl bg-stamp text-white text-xs font-extrabold">
+            <button type="button" onClick={() => setShowAccuse(true)} className="px-3 py-1.5 rounded-xl bg-stamp text-white text-xs font-bold">
               ⚖️ Buộc tội ngay
             </button>
           )}
-          <button type="button" onClick={() => setShowNotebook(true)} className="px-3 py-1.5 rounded-xl bg-amberx text-white text-xs font-extrabold inline-flex items-center gap-1.5">
+          <button type="button" onClick={() => setShowNotebook(true)} className="px-3 py-1.5 rounded-xl bg-marker text-navy text-xs font-bold inline-flex items-center gap-1.5">
             <BookOpen className="w-4 h-4" /> Sổ tay ({clues.length})
           </button>
         </div>
       </div>
+  );
+
+  return (
+    <div className="max-w-5xl mx-auto px-3 py-5 space-y-4">
+      <div className="dossier-card p-3.5 bg-navy text-white">{statusBar}</div>
 
       {toast && <div className="p-2.5 rounded-xl bg-navy text-amber-100 text-xs font-bold text-center">{toast}</div>}
 
@@ -333,11 +328,18 @@ export function SoloPlayPage() {
           myName={displayName || 'Bạn'}
           keysHeld={keysHeld}
           eligibleToAccuse={eligible}
+          paused={Boolean(activeHotspot || talkSuspect || showAccuse || showNotebook)}
+          hud={statusBar}
+          message={toast}
           onMove={(x, y) => setMyPos({ x, y })}
           onInteractHotspot={handleOpenHotspot}
           onCollectKey={handleCollectKey}
           onUnlockHotspot={handleUnlockHotspot}
-          onOpenAccusation={() => setShowAccuse(true)}
+          onOpenAccusation={() =>
+            eligible
+              ? setShowAccuse(true)
+              : showToast(`Cần giải đúng ít nhất ${Math.ceil(totalQ / 2)}/${totalQ} chứng cứ trước khi buộc tội.`)
+          }
           onTalkSuspect={(s) => setTalkSuspect(s)}
         />
       )}
@@ -348,7 +350,7 @@ export function SoloPlayPage() {
             <div className="flex items-center gap-4 flex-wrap">
               <SuspectAvatar suspect={finalResult.culprit} size={84} />
               <div className="space-y-1 flex-1 min-w-[200px]">
-                <div className="text-xs font-extrabold uppercase text-amberx">
+                <div className="text-sm font-bold text-marker">
                   {finalResult.accusationCorrect
                     ? `PHÁ ÁN THÀNH CÔNG! ${finalResult.accusationBonus > 0 ? '+200đ' : '(Danh hiệu)'}`
                     : 'CHƯA CHÍNH XÁC — ĐÃ KHÉP LẠI HỒ SƠ'}
@@ -362,7 +364,7 @@ export function SoloPlayPage() {
             </div>
             <div className="grid grid-cols-3 gap-3 text-center">
               <div className="bg-white/10 rounded-xl p-3">
-                <div className="text-2xl font-black text-amberx">{finalResult.score}</div>
+                <div className="text-2xl font-black text-marker">{finalResult.score}</div>
                 <div className="text-xs text-slate-300">Tổng điểm</div>
               </div>
               <div className="bg-white/10 rounded-xl p-3">

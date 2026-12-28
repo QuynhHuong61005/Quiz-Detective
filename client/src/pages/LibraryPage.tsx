@@ -120,13 +120,13 @@ export function LibraryPage() {
     <div className="max-w-6xl mx-auto px-4 py-8 space-y-6">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
-          <h1 className="font-display font-black text-navy text-3xl">Kho bộ câu hỏi</h1>
+          <h1 className="font-display font-black text-navy text-4xl">Kho bộ câu hỏi</h1>
           <p className="text-sm text-slate-600">
-            Mở phòng ngay với kho dự phòng, nhân bản từ đồng nghiệp hoặc quản lý bộ đề riêng của bạn.
+            Chọn một bộ để mở phòng cho lớp, hoặc nhân bản về để sửa thành của bạn.
           </p>
         </div>
         <Link to="/builder" className="btn-amber">
-          <PlusCircle className="w-5 h-5" /> Soạn / Nhập bộ đề mới
+          <PlusCircle className="w-5 h-5" /> Soạn đề mới
         </Link>
       </div>
 
@@ -139,8 +139,8 @@ export function LibraryPage() {
       {/* Tabs */}
       <div className="flex flex-wrap gap-2">
         {[
-          { key: 'builtin', label: 'Kho dự phòng có sẵn' },
-          { key: 'community', label: 'Thư viện cộng đồng' },
+          { key: 'builtin', label: 'Có sẵn' },
+          { key: 'community', label: 'Cộng đồng' },
           { key: 'mine', label: 'Bộ đề của tôi' },
         ].map((tab) => (
           <button
@@ -220,8 +220,8 @@ export function LibraryPage() {
             return (
               <div key={qz.id} className="dossier-card p-5 bg-paper flex flex-col gap-3">
                 <div className="flex items-start justify-between gap-2">
-                  <span className="text-[11px] font-extrabold uppercase tracking-wide text-navy bg-paper-dark px-2.5 py-0.5 rounded-full">
-                    {qz.subject} • {qz.grade}
+                  <span className="text-xs font-bold text-navy bg-paper-dark px-2.5 py-0.5 rounded-lg">
+                    {qz.subject}, {qz.grade}
                   </span>
                   <span className={`stamp-badge ${diff.cls}`}>{diff.label}</span>
                 </div>
@@ -248,9 +248,9 @@ export function LibraryPage() {
                   </button>
                   <Link
                     to={`/solo?quizId=${qz.id}`}
-                    className="btn-teal !py-2 !px-3 text-xs"
+                    className="btn-outline !py-2 !px-3 text-xs"
                   >
-                    <Compass className="w-3.5 h-3.5" /> Solo
+                    <Compass className="w-3.5 h-3.5" /> Tự luyện
                   </Link>
                   {!isMine && (
                     <button

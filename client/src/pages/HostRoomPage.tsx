@@ -13,7 +13,6 @@ import {
   Flag,
   CheckCircle2,
   X,
-  Trophy,
   BarChart3,
   Edit3,
   UserX,
@@ -25,6 +24,7 @@ import { MathText } from '../components/MathText';
 import { SuspectAvatar } from '../components/SuspectAvatar';
 import { AccessibilityBar } from '../components/AccessibilityBar';
 import { Act1StoryIntro } from '../components/Act1StoryIntro';
+import { Leaderboard } from '../components/Leaderboard';
 import { CrimeSceneMap } from '../components/CrimeSceneMap';
 
 export function HostRoomPage() {
@@ -131,13 +131,13 @@ export function HostRoomPage() {
       <div className="bg-navy text-white px-4 py-3 sticky top-0 z-20 shadow-md">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-3 flex-wrap">
-            <span className="px-3 py-1 rounded-xl bg-amberx text-white font-black tracking-[0.18em] text-lg">
+            <span className="px-3 py-1 rounded-xl bg-marker text-navy font-black tracking-[0.12em] text-xl">
               {snap.roomCode}
             </span>
             <div>
               <div className="font-display font-bold text-sm sm:text-base leading-tight">{snap.quizTitle}</div>
-              <div className="text-[11px] text-amber-200 font-semibold">
-                {snap.caseData.title} • {snap.settings.gameFormat === 'EXPLORATION' ? 'Khám phá Hiện trường 2D' : 'Quiz cổ điển'} • {snap.settings.mode === 'TEAM' ? `${snap.teams.length} đội` : 'Cá nhân'}
+              <div className="text-xs text-amber-200 font-semibold">
+                {snap.caseData.title} • {snap.settings.gameFormat === 'EXPLORATION' ? 'Khám phá Hiện trường 3D' : 'Quiz cổ điển'} • {snap.settings.mode === 'TEAM' ? `${snap.teams.length} đội` : 'Cá nhân'}
               </div>
             </div>
           </div>
@@ -160,7 +160,7 @@ export function HostRoomPage() {
             >
               Vào trễ: {snap.settings.allowLateJoin ? 'BẬT' : 'TẮT'}
             </button>
-            <div className="bg-paper rounded-xl px-1 py-0.5"><AccessibilityBar compact /></div>
+            <AccessibilityBar compact />
           </div>
         </div>
       </div>
@@ -200,7 +200,7 @@ export function HostRoomPage() {
         {snap.phase === 'LOBBY' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="lg:col-span-5 dossier-card p-6 bg-paper text-center space-y-4">
-              <div className="text-xs font-extrabold uppercase tracking-wider text-amberx">
+              <div className="text-xs font-bold text-amberx">
                 Học sinh quét mã QR để vào phòng
               </div>
               <img src={snap.qrDataUrl} alt="QR code" className="w-60 h-60 mx-auto rounded-2xl border-4 border-navy/15 bg-white p-2" />
@@ -225,7 +225,7 @@ export function HostRoomPage() {
                 onClick={() => emitHost('host:start_intro')}
                 className="btn-amber w-full text-lg !py-4"
               >
-                <Play className="w-5 h-5" /> Phát Hồi 1: Bối cảnh & Đọc giọng nói ({snap.players.length} HS)
+                <Play className="w-5 h-5" /> Bắt đầu với {snap.players.length} học sinh
               </button>
             </div>
 
@@ -244,18 +244,18 @@ export function HostRoomPage() {
                           <span className={`w-2 h-2 rounded-full ${p.connected ? 'bg-clue' : 'bg-slate-300'}`} />
                           {p.displayName}
                         </div>
-                        {p.teamId && <div className="text-[11px] text-slate-500">{snap.teams.find((t) => t.id === p.teamId)?.name}</div>}
+                        {p.teamId && <div className="text-xs text-slate-500">{snap.teams.find((t) => t.id === p.teamId)?.name}</div>}
                       </div>
                       <div className="flex items-center gap-1">
                         {!p.approved && (
-                          <button type="button" onClick={() => emitHost('host:approve_player', { playerId: p.id, approved: true })} className="px-2 py-1 rounded-lg bg-clue text-white text-[11px] font-bold">
+                          <button type="button" onClick={() => emitHost('host:approve_player', { playerId: p.id, approved: true })} className="px-2 py-1 rounded-lg bg-clue text-white text-xs font-bold">
                             Duyệt
                           </button>
                         )}
                         <button
                           type="button"
                           onClick={() => emitHost('host:player_extra_time', { playerId: p.id, enabled: !p.needsExtraTime })}
-                          className={`px-2 py-1 rounded-lg text-[11px] font-bold border ${p.needsExtraTime ? 'bg-amberx text-white border-amberx' : 'bg-paper text-slate-600 border-navy/20'}`}
+                          className={`px-2 py-1 rounded-lg text-xs font-bold border ${p.needsExtraTime ? 'bg-marker text-navy border-amberx' : 'bg-paper text-slate-600 border-navy/20'}`}
                         >
                           +15s
                         </button>
@@ -297,8 +297,8 @@ export function HostRoomPage() {
               >
                 <Play className="w-5 h-5" />
                 {snap.settings.gameFormat === 'EXPLORATION'
-                  ? 'Mở bản đồ hiện trường — Bắt đầu điều tra!'
-                  : 'Phát Câu hỏi số 1!'}
+                  ? 'Bắt đầu điều tra'
+                  : 'Chiếu câu hỏi đầu tiên'}
               </button>
             }
           />
@@ -350,40 +350,44 @@ export function HostRoomPage() {
                 eligibleToAccuse={false}
                 readOnlyHost
                 paused={snap.paused}
+                hud={
+                  <div className="flex items-center gap-4 flex-wrap">
+                    <span className="px-3 py-1 rounded-xl bg-marker text-navy font-bold tracking-[0.12em] text-xl">{snap.roomCode}</span>
+                    <span className={`inline-flex items-center gap-1.5 text-2xl font-bold tabular-nums px-3 rounded-xl ${timeLeft <= 60 ? 'bg-stamp' : ''}`}>
+                      <Clock className="w-5 h-5" /> {snap.paused ? 'Tạm dừng' : formatTimer(timeLeft)}
+                    </span>
+                    <button type="button" onClick={() => emitHost('host:toggle_pause')} className="btn-outline !py-1.5 text-sm">
+                      {snap.paused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+                      {snap.paused ? 'Tiếp tục' : 'Tạm dừng'}
+                    </button>
+                  </div>
+                }
+                aside={
+                  <>
+                    <Leaderboard
+                      title={snap.settings.mode === 'TEAM' ? 'Xếp hạng đội' : 'Bảng xếp hạng'}
+                      entries={snap.leaderboard}
+                      totalQuestions={snap.totalQuestions}
+                    />
+                    {snap.settings.mode === 'TEAM' && (
+                      <Leaderboard title="Xếp hạng từng người" entries={snap.playerLeaderboard} totalQuestions={snap.totalQuestions} />
+                    )}
+                  </>
+                }
                 onMove={() => {}}
               />
             </div>
 
             <div className="lg:col-span-4 space-y-4">
-              <div className="dossier-card p-5 bg-paper space-y-3">
-                <h3 className="font-display font-black text-navy text-lg flex items-center gap-2">
-                  <Trophy className="w-5 h-5 text-amberx" /> Top 5 Đua Phá Án
-                </h3>
-                <p className="text-[11px] text-slate-500">
-                  Phá án đúng xếp trên theo tốc độ nhanh nhất • Đã nộp: {snap.accusationSummary?.submittedCount ?? 0}/{snap.players.length}
-                </p>
-                <div className="space-y-2">
-                  {snap.top5.map((entry) => (
-                    <div key={entry.id} className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-navy/10 bg-white">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className={`w-7 h-7 rounded-lg font-black text-sm flex items-center justify-center shrink-0 ${entry.rank === 1 ? 'bg-amberx text-white' : 'bg-paper-dark text-navy'}`}>
-                          {entry.rank}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="font-bold text-navy text-sm truncate">
-                            {entry.name} {entry.accusationCorrect === true && '🏆'}
-                          </div>
-                          <div className="text-[10px] text-slate-500">
-                            {entry.correctCount}/{snap.totalQuestions} đúng
-                            {entry.accusationCorrect === false && ' • Phá sai'}
-                          </div>
-                        </div>
-                      </div>
-                      <span className="font-black text-navy text-base">{entry.score}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <Leaderboard
+                title={snap.settings.mode === 'TEAM' ? 'Xếp hạng đội' : 'Bảng xếp hạng'}
+                entries={snap.leaderboard}
+                totalQuestions={snap.totalQuestions}
+                note={`Phá án đúng được xếp trên, ai nhanh hơn đứng trước. Đã buộc tội: ${snap.accusationSummary?.submittedCount ?? 0}/${snap.players.length}`}
+              />
+              {snap.settings.mode === 'TEAM' && (
+                <Leaderboard title="Xếp hạng từng người" entries={snap.playerLeaderboard} totalQuestions={snap.totalQuestions} />
+              )}
             </div>
           </div>
         )}
@@ -440,14 +444,15 @@ export function HostRoomPage() {
                 </div>
               )}
             </div>
-            <div className="lg:col-span-4 dossier-card p-5 bg-paper space-y-2">
-              <h3 className="font-display font-black text-navy text-lg">Top 5</h3>
-              {snap.top5.map((entry) => (
-                <div key={entry.id} className="flex justify-between p-2 rounded-xl bg-white border border-navy/10 text-sm">
-                  <span className="font-bold text-navy">#{entry.rank} {entry.name}</span>
-                  <span className="font-black">{entry.score}</span>
-                </div>
-              ))}
+            <div className="lg:col-span-4 space-y-4">
+              <Leaderboard
+                title={snap.settings.mode === 'TEAM' ? 'Xếp hạng đội' : 'Bảng xếp hạng'}
+                entries={snap.leaderboard}
+                totalQuestions={snap.totalQuestions}
+              />
+              {snap.settings.mode === 'TEAM' && (
+                <Leaderboard title="Xếp hạng từng người" entries={snap.playerLeaderboard} totalQuestions={snap.totalQuestions} />
+              )}
             </div>
           </div>
         )}
@@ -469,7 +474,7 @@ export function HostRoomPage() {
             <div className="dossier-card p-7 bg-navy text-white flex items-center gap-6 flex-wrap">
               <SuspectAvatar suspect={culprit} size={96} />
               <div className="space-y-1.5 flex-1 min-w-[240px]">
-                <span className="text-xs font-extrabold uppercase tracking-wider text-amberx">
+                <span className="text-xs font-bold text-marker">
                   Lời giải vụ án • {snap.accusationSummary?.solvedCount ?? 0} thám tử phá đúng
                 </span>
                 <h2 className="font-display font-black text-3xl">Thủ phạm: {culprit.name}</h2>
@@ -485,23 +490,14 @@ export function HostRoomPage() {
               )}
             </div>
 
-            <div className="dossier-card p-6 bg-paper space-y-4">
-              <h3 className="font-display font-black text-navy text-2xl flex items-center gap-2">
-                <Trophy className="w-6 h-6 text-amberx" /> Top 5 chung cuộc
-              </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-                {snap.top5.map((entry) => (
-                  <div key={entry.id} className="p-4 rounded-2xl border-2 border-navy/15 bg-white text-center space-y-1">
-                    <div className="text-2xl font-black text-amberx">#{entry.rank}</div>
-                    <div className="font-bold text-navy truncate">{entry.name}</div>
-                    <div className="text-xl font-black text-navy">{entry.score}đ</div>
-                    <div className="text-xs text-slate-500">
-                      {entry.correctCount} đúng {entry.accusationCorrect ? '• 🎯 Phá đúng' : ''}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <Leaderboard wide
+              title={snap.settings.mode === 'TEAM' ? 'Xếp hạng đội' : 'Bảng xếp hạng chung cuộc'}
+              entries={snap.leaderboard}
+              totalQuestions={snap.totalQuestions}
+            />
+            {snap.settings.mode === 'TEAM' && (
+              <Leaderboard wide title="Xếp hạng từng người" entries={snap.playerLeaderboard} totalQuestions={snap.totalQuestions} />
+            )}
           </div>
         )}
       </div>

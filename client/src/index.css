@@ -1,3 +1,4 @@
+@import './fonts.css';
 @import 'katex/dist/katex.min.css';
 
 @tailwind base;
@@ -7,17 +8,36 @@
 @layer base {
   html {
     font-family: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
-    background-color: #faf6ee;
-    color: #1f2937;
+    background-color: #e9eef1;
+    color: #1c2a33;
   }
 
   body {
     min-height: 100vh;
-    background-color: #faf6ee;
-    background-image:
-      radial-gradient(rgba(27, 42, 74, 0.045) 1px, transparent 1px),
-      linear-gradient(180deg, rgba(254, 243, 199, 0.25) 0%, rgba(250, 246, 238, 0) 240px);
-    background-size: 22px 22px, 100% 100%;
+    background-color: #e9eef1;
+  }
+
+  h1,
+  h2 {
+    text-wrap: balance;
+    /* Room for the dot below letters such as ộ and ậ */
+    line-height: 1.16 !important;
+    padding-bottom: 0.1em;
+  }
+
+  :focus-visible {
+    outline: 3px solid #14212b;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 2px #ffcb1f;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
   }
 
   /* Accessibility font scaling */
@@ -37,7 +57,7 @@
     background-image: none;
     color: #000000;
   }
-  html[data-contrast='high'] .dossier-card {
+  html[data-contrast='high'] .dossier-card:not(.bg-navy) {
     background: #ffffff;
     border-color: #000000;
     border-width: 2.5px;
@@ -47,28 +67,34 @@
 
 @layer components {
   .dossier-card {
-    @apply bg-paper border-2 border-navy/15 rounded-2xl shadow-dossier;
+    @apply bg-paper border border-navy/15 rounded-2xl shadow-dossier;
   }
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-bold bg-navy text-paper shadow-[0_3px_0_#0f182c] hover:bg-navy-light active:translate-y-[2px] active:shadow-[0_1px_0_#0f182c] transition disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-bold bg-navy text-white hover:bg-navy-light active:translate-y-[1px] transition disabled:opacity-50 disabled:cursor-not-allowed;
   }
   .btn-amber {
-    @apply inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-bold bg-amberx text-white shadow-[0_3px_0_#92400e] hover:brightness-105 active:translate-y-[2px] active:shadow-[0_1px_0_#92400e] transition disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-bold bg-marker text-navy hover:bg-[#ffd84f] active:translate-y-[1px] transition disabled:opacity-50 disabled:cursor-not-allowed;
   }
   .btn-stamp {
-    @apply inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-bold bg-stamp text-white shadow-[0_3px_0_#7f1d1d] hover:brightness-105 active:translate-y-[2px] active:shadow-[0_1px_0_#7f1d1d] transition disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-bold bg-stamp text-white hover:bg-[#96190f] active:translate-y-[1px] transition disabled:opacity-50 disabled:cursor-not-allowed;
   }
   .btn-teal {
-    @apply inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-bold bg-clue text-white shadow-[0_3px_0_#115e59] hover:brightness-105 active:translate-y-[2px] active:shadow-[0_1px_0_#115e59] transition disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-bold bg-clue text-white hover:bg-[#095350] active:translate-y-[1px] transition disabled:opacity-50 disabled:cursor-not-allowed;
   }
   .btn-outline {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-semibold border-2 border-navy/25 bg-paper text-navy hover:bg-paper-dark active:translate-y-[1px] transition disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-semibold border border-navy/30 bg-paper text-navy hover:border-navy hover:bg-parchment active:translate-y-[1px] transition disabled:opacity-50 disabled:cursor-not-allowed;
   }
   .input-field {
-    @apply w-full rounded-xl border-2 border-navy/20 bg-white px-3.5 py-2.5 text-ink placeholder:text-slate-400 focus:outline-none focus:border-amberx focus:ring-2 focus:ring-amberx/25 transition;
+    @apply w-full rounded-xl border border-navy/35 bg-white px-3.5 py-2.5 text-ink placeholder:text-slate-500 placeholder:font-normal placeholder:normal-case placeholder:tracking-normal focus:outline-none focus:border-navy focus:ring-2 focus:ring-marker transition;
   }
   .stamp-badge {
-    @apply inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-extrabold tracking-wide uppercase border;
+    @apply inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs font-bold border;
+  }
+
+  /* Numbered scene marker, the same yellow tent the game puts beside evidence */
+  .scene-marker {
+    @apply inline-flex items-center justify-center bg-marker text-navy font-display font-bold shrink-0;
+    clip-path: polygon(13% 0, 87% 0, 100% 100%, 0 100%);
   }
 }
 
