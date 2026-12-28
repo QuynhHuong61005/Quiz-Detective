@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { X, Users, User, Play, Clock, Map, ListChecks } from 'lucide-react';
 import type { DetectiveCaseData, GameFormat } from '@shared/types';
+import { CasePicker } from './CasePicker';
 import { apiFetch } from '../lib/api';
 
 interface Props {
@@ -70,11 +71,11 @@ export function LaunchRoomModal({ quizId, quizTitle, isQuickHost = false, onClos
 
   return (
     <div className="fixed inset-0 z-50 bg-navy/60 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="dossier-card w-full max-w-xl max-h-[90vh] overflow-y-auto p-6 space-y-5 bg-paper">
+      <div className="dossier-card w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-5 bg-paper">
         <div className="flex items-start justify-between gap-3">
           <div>
             <span className="stamp-badge bg-amberx-light text-amber-900 border-amberx/40 mb-1">
-              Mở phòng điều tra 2.0
+              Mở phòng
             </span>
             <h2 className="font-display font-black text-navy text-xl">{quizTitle}</h2>
           </div>
@@ -89,8 +90,8 @@ export function LaunchRoomModal({ quizId, quizTitle, isQuickHost = false, onClos
 
         {/* Format selection */}
         <div>
-          <label className="text-xs font-extrabold uppercase tracking-wide text-navy mb-2 block">
-            1. Hình thức chơi
+          <label className="text-sm font-bold text-navy mb-2 block">
+            Hình thức chơi
           </label>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <button
@@ -103,10 +104,10 @@ export function LaunchRoomModal({ quizId, quizTitle, isQuickHost = false, onClos
               }`}
             >
               <div className="font-bold text-navy text-sm flex items-center gap-1.5">
-                <Map className="w-4 h-4 text-amberx" /> Khám phá Hiện trường 2D
+                <Map className="w-4 h-4 text-amberx" /> Khám phá hiện trường 3D
               </div>
-              <div className="text-[11px] text-slate-600 mt-0.5">
-                Mặc định • Nhân vật tự đi tìm câu hỏi, khóa 60s & chìa khóa ẩn, đua phá án!
+              <div className="text-xs text-slate-600 mt-0.5">
+                Học sinh tự đi tìm vật chứng, mỗi vật chứng là một câu hỏi.
               </div>
             </button>
             <button
@@ -119,9 +120,9 @@ export function LaunchRoomModal({ quizId, quizTitle, isQuickHost = false, onClos
               }`}
             >
               <div className="font-bold text-sm flex items-center gap-1.5">
-                <ListChecks className="w-4 h-4" /> Quiz bấm từng câu (Cổ điển)
+                <ListChecks className="w-4 h-4" /> Trả lời từng câu
               </div>
-              <div className="text-[11px] opacity-80 mt-0.5">
+              <div className="text-xs opacity-80 mt-0.5">
                 Giáo viên điều khiển chuyển từng câu trên màn chiếu cho cả lớp.
               </div>
             </button>
@@ -130,32 +131,16 @@ export function LaunchRoomModal({ quizId, quizTitle, isQuickHost = false, onClos
 
         {/* Case selection */}
         <div>
-          <label className="text-xs font-extrabold uppercase tracking-wide text-navy mb-2 block">
-            2. Chọn vụ án mạng & bản đồ 2D
+          <label className="text-sm font-bold text-navy mb-2 block">
+            Vụ án
           </label>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {cases.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => setCaseId(c.id)}
-                className={`p-3 rounded-xl border-2 text-left transition ${
-                  caseId === c.id
-                    ? 'border-stamp bg-stamp-light/40 shadow-card'
-                    : 'border-navy/15 bg-white hover:border-navy/35'
-                }`}
-              >
-                <div className="font-bold text-navy text-sm">{c.title}</div>
-                <div className="text-[11px] text-slate-600 mt-0.5 line-clamp-2">{c.summary}</div>
-              </button>
-            ))}
-          </div>
+          <CasePicker cases={cases} value={caseId} onChange={setCaseId} />
         </div>
 
         {/* Mode selection */}
         <div>
-          <label className="text-xs font-extrabold uppercase tracking-wide text-navy mb-2 block">
-            3. Chế độ đội nhóm
+          <label className="text-sm font-bold text-navy mb-2 block">
+            Chia đội
           </label>
           <div className="grid grid-cols-2 gap-3">
             <button
@@ -250,11 +235,11 @@ export function LaunchRoomModal({ quizId, quizTitle, isQuickHost = false, onClos
           </label>
         </div>
 
-        <div className="flex items-center justify-end gap-2 pt-2 border-t border-navy/10">
+        <div className="sticky bottom-0 -mx-6 -mb-6 px-6 py-3.5 bg-paper flex items-center justify-end gap-2 border-t border-navy/20">
           <button type="button" onClick={onClose} className="btn-outline">Hủy</button>
           <button type="button" disabled={loading || !caseId} onClick={handleCreate} className="btn-amber">
             <Play className="w-4 h-4" />
-            {loading ? 'Đang mở phòng...' : 'Tạo phòng & Hiện mã QR'}
+            {loading ? 'Đang mở phòng...' : 'Tạo phòng'}
           </button>
         </div>
       </div>

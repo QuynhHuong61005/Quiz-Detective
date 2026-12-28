@@ -8,6 +8,7 @@ import {
   generateCaseClues,
   getSuspectStatementsForMatch,
   pickRandomCulprit,
+  toPlayerCaseData,
 } from '../../../shared/detectiveEngine';
 import {
   buildExplorationLeaderboard,
@@ -65,6 +66,7 @@ export interface ActiveRoom {
   phase: RoomPhase;
   paused: boolean;
   pauseRemainingMs: number | null;
+  pausedAt: number | null;
   settings: RoomSettings;
   teamDefs: Array<{ id: string; name: string; color: string }>;
   caseData: DetectiveCaseData;
@@ -82,6 +84,7 @@ export interface ActiveRoom {
   players: Map<string, PlayerState>;
   playerSockets: Map<string, string>;
   playerMagnifierHints: Map<string, MagnifierHint>;
+  hotspotOpenedAt: Map<string, number>; // `${participantToken}:${questionId}` -> server time
   errorReports: QuestionErrorReportItem[];
   tabAlerts: TabSwitchAlert[];
   joinUrl: string;
@@ -315,6 +318,7 @@ export class RoomManager {
       phase: 'LOBBY',
       paused: false,
       pauseRemainingMs: null,
+      pausedAt: null,
       settings,
       teamDefs,
       caseData,
@@ -332,6 +336,7 @@ export class RoomManager {
       players: new Map(),
       playerSockets: new Map(),
       playerMagnifierHints: new Map(),
+      hotspotOpenedAt: new Map(),
       errorReports: [],
       tabAlerts: [],
       joinUrl,
@@ -620,6 +625,10 @@ export class RoomManager {
     const q = room.questions.find((qq) => qq.id === assigned.questionId);
     if (!q) return { ok: false, error: 'Câu hỏi không tồn tại.' };
 
+    // The clock starts on the first look, so closing and reopening cannot reset the speed bonus
+    const openKey = `${participantToken}:${q.id}`;
+    if (!room.hotspotOpenedAt.has(openKey)) room.hotspotOpenedAt.set(openKey, Date.now());
+
     const options =
       room.settings.shuffleOptions &&
       (q.type === 'SINGLE_CHOICE' || q.type === 'MULTI_CHOICE' || q.type === 'ORDERING')
@@ -717,8 +726,16 @@ export class RoomManager {
     }
 
     const isCorrect = gradeAnswer(q, answer);
-    const limitMs = (q.timeLimitSec || (q.isCalculation ? 45 : 30)) * 1000;
-    const safeResp = Math.max(300, Math.min(responseTimeMs, limitMs * 3));
+    const limitMs =
+      (q.timeLimitSec && q.timeLimitSec > 0
+        ? q.timeLimitSec
+        : room.settings.defaultTimeSec + (q.isCalculation ? room.settings.calculationExtraSec : 0)) * 1000;
+    // Trust the server clock; the client value only covers a server restart
+    const openKey = `${participantToken}:${q.id}`;
+    const openedAt = room.hotspotOpenedAt.get(openKey);
+    const elapsed = openedAt ? now - openedAt : Number(responseTimeMs) || 5000;
+    const safeResp = Math.max(300, Math.min(elapsed, limitMs * 3));
+    room.hotspotOpenedAt.delete(openKey);
     const { pointsEarned, speedBonus } = calculateQuestionPoints(
       isCorrect,
       safeResp,
@@ -886,13 +903,18 @@ export class RoomManager {
     hotspotId: string,
   ): { ok: boolean; error?: string; keysHeld?: number } {
     const room = this.getRoom(roomCode);
-    if (!room || room.phase !== 'EXPLORING') return { ok: false, error: 'Phòng không ở trạng thái điều tra.' };
+    if (!room || room.phase !== 'EXPLORING' || room.paused) return { ok: false, error: 'Phòng không ở trạng thái điều tra.' };
     const player = room.players.get(participantToken);
     if (!player) return { ok: false, error: 'Không tìm thấy người chơi.' };
     if (player.keysHeld <= 0) return { ok: false, error: 'Bạn chưa có Chìa khóa! Hãy tìm chìa vàng ẩn trong các phòng.' };
 
     const assigned = room.hotspotAssignments.find((a) => a.hotspot.id === hotspotId);
     if (!assigned) return { ok: false, error: 'Không tìm thấy điểm chứng cứ.' };
+
+    if ((player.lockedQuestionUntil[assigned.questionId] || 0) <= Date.now()) {
+      delete player.lockedQuestionUntil[assigned.questionId];
+      return { ok: true, keysHeld: player.keysHeld }; // lock already expired: keep the key
+    }
 
     player.keysHeld -= 1;
     delete player.lockedQuestionUntil[assigned.questionId];
@@ -1030,11 +1052,16 @@ export class RoomManager {
     const now = Date.now();
     if (!room.paused) {
       room.paused = true;
+      room.pausedAt = now;
       const targetEnd = room.phase === 'EXPLORING' ? room.explorationEndsAt : room.questionEndsAt;
       room.pauseRemainingMs = Math.max(1000, (targetEnd ?? now) - now);
       this.clearTimer(room);
     } else {
       room.paused = false;
+      // Time spent paused must not eat into anyone's speed bonus
+      const pausedFor = room.pausedAt ? now - room.pausedAt : 0;
+      for (const [k, at] of room.hotspotOpenedAt) room.hotspotOpenedAt.set(k, at + pausedFor);
+      room.pausedAt = null;
       if (room.phase === 'EXPLORING') {
         room.explorationEndsAt = now + (room.pauseRemainingMs ?? 60000);
         this.scheduleExplorationEnd(room);
@@ -1551,7 +1578,12 @@ export class RoomManager {
       room.settings.gameFormat === 'EXPLORATION'
         ? buildExplorationLeaderboard(playersArr, room.settings.mode, teams)
         : buildLeaderboard(playersArr, room.settings.mode, teams);
-    const top5 = leaderboard.slice(0, 5);
+    const playerLeaderboard =
+      room.settings.mode === 'TEAM'
+        ? room.settings.gameFormat === 'EXPLORATION'
+          ? buildExplorationLeaderboard(playersArr, 'INDIVIDUAL', teams)
+          : buildLeaderboard(playersArr, 'INDIVIDUAL', teams)
+        : leaderboard;
     const currentQuestion =
       room.currentQuestionIndex >= 0 && room.currentQuestionIndex < room.questions.length
         ? room.questions[room.currentQuestionIndex]
@@ -1623,7 +1655,8 @@ export class RoomManager {
       players: playersArr,
       peers: this.getPeers(room),
       teams,
-      top5,
+      leaderboard,
+      playerLeaderboard,
       errorReports: room.errorReports,
       tabAlerts: room.tabAlerts,
       joinUrl: room.joinUrl,
@@ -1789,7 +1822,7 @@ export class RoomManager {
       paused: room.paused,
       mode: room.settings.mode,
       maxMistakes: room.settings.maxMistakes,
-      caseData: room.caseData,
+      caseData: toPlayerCaseData(room.caseData),
       introStartedAt: room.introStartedAt,
       explorationEndsAt:
         room.phase === 'EXPLORING' && room.paused

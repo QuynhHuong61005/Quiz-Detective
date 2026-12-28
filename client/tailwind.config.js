@@ -3,27 +3,30 @@ export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {
     extend: {
+      // Evidence-room palette: cool counter grey, ink, and the yellow of scene markers
       colors: {
-        parchment: '#FAF6EE',
-        paper: '#FFFDF8',
-        'paper-dark': '#F2EBD9',
-        navy: '#1B2A4A',
-        'navy-light': '#2B3F6B',
-        amberx: '#D97706',
-        'amberx-light': '#FEF3C7',
-        stamp: '#B91C1C',
-        'stamp-light': '#FEE2E2',
-        clue: '#0F766E',
-        'clue-light': '#CCFBF1',
-        ink: '#1F2937',
+        parchment: '#E9EEF1',
+        paper: '#FFFFFF',
+        'paper-dark': '#DFE6EA',
+        navy: '#14212B',
+        'navy-light': '#27404F',
+        marker: '#FFCB1F', // fills only, always with ink text on top (or as text on ink)
+        amberx: '#8A5B00', // the readable partner of marker, for text and borders on light
+        'amberx-light': '#FFF2BF',
+        stamp: '#B42318',
+        'stamp-light': '#FDE4E1',
+        clue: '#0D6A66',
+        'clue-light': '#D3EFEB',
+        ink: '#1C2A33',
       },
       fontFamily: {
-        display: ['"Be Vietnam Pro"', '"Merriweather"', 'serif'],
+        display: ['"Barlow Condensed"', '"Be Vietnam Pro"', 'sans-serif'],
         body: ['"Be Vietnam Pro"', 'system-ui', 'sans-serif'],
       },
+      borderRadius: { lg: '5px', xl: '7px', '2xl': '10px', '3xl': '14px' },
       boxShadow: {
-        dossier: '0 4px 0 rgba(27, 42, 74, 0.14), 0 10px 24px rgba(27, 42, 74, 0.08)',
-        card: '0 2px 0 rgba(27, 42, 74, 0.08), 0 6px 16px rgba(27, 42, 74, 0.05)',
+        dossier: '0 1px 2px rgba(20, 33, 43, 0.10), 0 10px 22px -14px rgba(20, 33, 43, 0.35)',
+        card: '0 1px 2px rgba(20, 33, 43, 0.12)',
       },
     },
   },

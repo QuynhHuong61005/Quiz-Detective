@@ -25,23 +25,24 @@ export function AvatarPicker({
   onChange: (id: string) => void;
 }) {
   return (
-    <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
       {DETECTIVE_AVATARS.map((av) => {
         const active = av.id === value;
         return (
           <button
             key={av.id}
             type="button"
+            aria-pressed={active}
             onClick={() => onChange(av.id)}
-            className={`p-2 rounded-xl border-2 flex flex-col items-center gap-1 transition ${
+            className={`p-2 rounded-xl border flex items-center gap-2.5 text-left transition ${
               active
-                ? 'border-amberx bg-amberx-light/60 ring-2 ring-amberx/35'
+                ? 'border-navy bg-white ring-4 ring-marker'
                 : 'border-navy/15 bg-white hover:border-navy/40'
             }`}
           >
             <DetectiveMiniBadge avatarId={av.id} size={40} />
-            <span className="text-[10px] font-bold text-navy leading-tight text-center">
-              {av.label.split(' ').slice(-2).join(' ')}
+            <span className="text-xs font-bold text-navy leading-tight">
+              {av.label}
             </span>
           </button>
         );

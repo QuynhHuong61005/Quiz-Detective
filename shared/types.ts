@@ -416,7 +416,10 @@ export interface HostRoomSnapshot {
   players: PlayerState[];
   peers: ExplorationPeerPos[];
   teams: TeamState[];
-  top5: LeaderboardEntry[];
+  /** Everyone, ranked: teams in team mode, otherwise players */
+  leaderboard: LeaderboardEntry[];
+  /** Every player on their own; differs from leaderboard only in team mode */
+  playerLeaderboard: LeaderboardEntry[];
   errorReports: QuestionErrorReportItem[];
   tabAlerts: TabSwitchAlert[];
   joinUrl: string;

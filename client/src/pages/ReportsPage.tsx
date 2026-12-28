@@ -230,7 +230,7 @@ export function ReportsPage() {
                         <tr key={p.id}>
                           <td className="py-2.5 font-bold text-navy">
                             {p.displayName}
-                            {p.teamName && <span className="block text-[11px] font-medium text-slate-500">{p.teamName}</span>}
+                            {p.teamName && <span className="block text-xs font-medium text-slate-500">{p.teamName}</span>}
                           </td>
                           <td className="py-2.5 font-black text-amber-800">{p.score}</td>
                           <td className="py-2.5">{p.correctCount} / {p.wrongCount} ({p.accuracy}%)</td>

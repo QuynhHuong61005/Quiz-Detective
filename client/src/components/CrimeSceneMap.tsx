@@ -10,6 +10,11 @@ import {
   MessageSquare,
   RotateCcw,
   RotateCw,
+  Sparkles,
+  Maximize,
+  Minimize,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import type {
   DetectiveCaseData,
@@ -24,7 +29,31 @@ import {
   MAP_WIDTH,
   resolveMapMovement,
 } from '@shared/mapCollision';
-import { CrimeScene3D } from './CrimeScene3D';
+import { CrimeScene3D, type GraphicsQuality } from './CrimeScene3D';
+
+const QUALITY_KEY = 'ptt_graphics';
+const QUALITY_LABEL: Record<GraphicsQuality, string> = { low: 'Thấp', medium: 'Vừa', high: 'Cao' };
+
+function readSavedQuality(): GraphicsQuality | null {
+  try {
+    const v = localStorage.getItem(QUALITY_KEY);
+    return v === 'low' || v === 'medium' || v === 'high' ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Phones start light; desktops start at full quality and step down if the frame rate drops */
+function defaultQuality(): GraphicsQuality {
+  const touch = window.matchMedia?.('(pointer: coarse)').matches;
+  if (touch) return (navigator.hardwareConcurrency || 4) >= 8 ? 'medium' : 'low';
+  return 'high';
+}
+
+/** Skip re-renders when nothing the button shows has changed */
+function sameTarget(a: NearbyTarget | null, b: NearbyTarget | null) {
+  return a === b || (!!a && !!b && a.kind === b.kind && a.id === b.id && a.status === b.status && a.lockedSecLeft === b.lockedSecLeft);
+}
 
 interface NearbyTarget {
   kind: 'search' | 'hotspot' | 'accusation' | 'suspect';
@@ -48,6 +77,10 @@ interface CrimeSceneMapProps {
   eligibleToAccuse: boolean;
   readOnlyHost?: boolean;
   paused?: boolean;
+  /** Full screen only: status bar, short message and side panel, since the page is covered */
+  hud?: React.ReactNode;
+  message?: string;
+  aside?: React.ReactNode;
   onMove: (x: number, y: number) => void;
   onInteractHotspot?: (hotspot: ExplorationHotspotState) => void;
   onCollectKey?: (keySpot: MapKeySpotDef) => void;
@@ -72,6 +105,9 @@ export function CrimeSceneMap({
   eligibleToAccuse,
   readOnlyHost = false,
   paused = false,
+  hud,
+  message,
+  aside,
   onMove,
   onInteractHotspot,
   onCollectKey,
@@ -87,6 +123,11 @@ export function CrimeSceneMap({
   const [cameraYaw, setCameraYaw] = useState(0);
   const [curRoomId, setCurRoomId] = useState<string | null>(null);
   const [webglOk, setWebglOk] = useState(true);
+  const [closeUp, setCloseUp] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [quality, setQuality] = useState<GraphicsQuality>(() => readSavedQuality() ?? defaultQuality());
+  const autoQualityRef = useRef(readSavedQuality() === null);
+  const pendingMoveRef = useRef(false);
   const [miniPos, setMiniPos] = useState({ x: myX, y: myY });
   const fallbackCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -95,10 +136,75 @@ export function CrimeSceneMap({
 
   useEffect(() => {
     if (readOnlyHost) return;
+    // Echoes of our own movement arrive late. Snapping to them made the player stutter,
+    // so only a real jump (spawn, reconnect) moves the local position.
+    if (Math.hypot(posRef.current.x - myX, posRef.current.y - myY) < 90) return;
     posRef.current = { x: myX, y: myY };
     setMiniPos({ x: myX, y: myY });
     setCurRoomId(getRoomAtPosition(caseData, myX, myY));
   }, [myX, myY, readOnlyHost, caseData]);
+
+  useEffect(() => {
+    if (!readOnlyHost) setCurRoomId(getRoomAtPosition(caseData, posRef.current.x, posRef.current.y));
+  }, [readOnlyHost, caseData.id]);
+
+  // A key released while a dialog or another window has focus must not leave the player walking
+  useEffect(() => {
+    const release = () => {
+      keysPressedRef.current.clear();
+      dpadDirRef.current = { dx: 0, dy: 0 };
+    };
+    if (paused) release();
+    window.addEventListener('blur', release);
+    return () => window.removeEventListener('blur', release);
+  }, [paused]);
+
+  /**
+   * The whole page goes full screen and the map covers it, rather than the map alone:
+   * question and accusation dialogs live elsewhere in the page and must stay visible.
+   * iPhones have no full-screen API, so there the map simply covers the browser page.
+   */
+  const toggleExpanded = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.currentTarget.blur(); // Space must interact with evidence, not press this again
+    if (expanded) {
+      setExpanded(false);
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    } else {
+      setExpanded(true);
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    }
+  };
+
+  useEffect(() => {
+    if (!expanded) return;
+    const onChange = () => {
+      if (!document.fullscreenElement) setExpanded(false); // Esc or F11
+    };
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.addEventListener('fullscreenchange', onChange);
+    return () => {
+      document.body.style.overflow = overflow;
+      document.removeEventListener('fullscreenchange', onChange);
+    };
+  }, [expanded]);
+
+  // The game ended or moved on while the map was full screen
+  useEffect(
+    () => () => {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    },
+    [],
+  );
+
+  const cycleQuality = () => {
+    const next: GraphicsQuality = quality === 'high' ? 'low' : quality === 'low' ? 'medium' : 'high';
+    autoQualityRef.current = false;
+    setQuality(next);
+    try {
+      localStorage.setItem(QUALITY_KEY, next);
+    } catch {}
+  };
 
   // Keyboard controls: WASD / Arrows move, Q/E rotate camera, Space/F interact
   useEffect(() => {
@@ -106,7 +212,7 @@ export function CrimeSceneMap({
     const onDown = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
       const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || paused) return;
 
       if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd'].includes(k)) {
         e.preventDefault();
@@ -115,7 +221,9 @@ export function CrimeSceneMap({
         setCameraYaw((y) => y - 0.35);
       } else if (k === 'e') {
         setCameraYaw((y) => y + 0.35);
-      } else if ((k === ' ' || k === 'f') && nearby) {
+      } else if (k === 'z') {
+        setCloseUp((v) => !v);
+      } else if ((k === ' ' || k === 'f') && nearby && !e.repeat) {
         e.preventDefault();
         triggerNearby(nearby);
       }
@@ -129,7 +237,7 @@ export function CrimeSceneMap({
       window.removeEventListener('keydown', onDown);
       window.removeEventListener('keyup', onUp);
     };
-  }, [readOnlyHost, nearby, keysHeld, eligibleToAccuse]);
+  }, [readOnlyHost, nearby, keysHeld, eligibleToAccuse, paused, hotspots, visibleKeySpots]);
 
   // Movement + wall collision + proximity loop
   useEffect(() => {
@@ -176,8 +284,16 @@ export function CrimeSceneMap({
 
           if (ts - lastEmitRef.current > 85) {
             lastEmitRef.current = ts;
+            pendingMoveRef.current = false;
             onMove(resolved.x, resolved.y);
+          } else {
+            pendingMoveRef.current = true;
           }
+        } else if (pendingMoveRef.current) {
+          // Send the final resting place, which the throttle would otherwise drop
+          pendingMoveRef.current = false;
+          lastEmitRef.current = ts;
+          onMove(posRef.current.x, posRef.current.y);
         }
 
         const px = posRef.current.x;
@@ -232,7 +348,7 @@ export function CrimeSceneMap({
           }
         }
 
-        setNearby(best);
+        setNearby((prev) => (sameTarget(prev, best) ? prev : best));
       }
 
       // Draw lightweight 2D fallback ONLY if WebGL unsupported
@@ -267,7 +383,7 @@ export function CrimeSceneMap({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [caseData, hotspots, visibleKeySpots, readOnlyHost, paused, cameraYaw, webglOk]);
+  }, [caseData, hotspots, visibleKeySpots, readOnlyHost, paused, cameraYaw, webglOk, onMove]);
 
   const triggerNearby = (target: NearbyTarget) => {
     if (target.kind === 'search') {
@@ -297,9 +413,11 @@ export function CrimeSceneMap({
     (caseData.rooms || []).find((r) => r.id === curRoomId)?.name || 'Hành lang';
 
   return (
-    <div className="space-y-3">
+    <div className={expanded ? 'fixed inset-0 !m-0 z-40 bg-navy flex flex-col' : 'space-y-3'}>
+      {expanded && hud && <div className="shrink-0 text-white px-3 py-2">{hud}</div>}
+      <div className={expanded ? 'flex-1 min-h-0 flex' : ''}>
       {/* 3D Viewport (Fog-of-War & hidden keys on student screen; full overview on Host!) */}
-      <div className="relative rounded-2xl overflow-hidden border-4 border-navy shadow-dossier bg-[#0E1525]">
+      <div className={`relative overflow-hidden bg-[#0E1525] ${expanded ? 'flex-1 min-w-0' : 'rounded-2xl border-4 border-navy shadow-dossier'}`}>
         {webglOk ? (
           <CrimeScene3D
             caseData={caseData}
@@ -311,15 +429,28 @@ export function CrimeSceneMap({
             myName={myName}
             eligibleToAccuse={eligibleToAccuse}
             cameraYaw={cameraYaw}
+            closeUp={closeUp}
+            quality={quality}
+            fill={expanded}
+            onYawDrag={(dy) => setCameraYaw((y) => y + dy)}
+            onTooSlow={() => {
+              if (autoQualityRef.current) setQuality((q) => (q === 'high' ? 'medium' : 'low'));
+            }}
             readOnlyHost={readOnlyHost}
             onWebGLUnsupported={() => setWebglOk(false)}
           />
         ) : (
-          <canvas ref={fallbackCanvasRef} width={960} height={640} className="w-full h-auto block" />
+          <canvas ref={fallbackCanvasRef} width={960} height={640} className={`w-full block ${expanded ? 'h-full object-contain' : 'h-auto'}`} />
+        )}
+
+        {expanded && message && (
+          <div role="status" className="absolute top-16 inset-x-3 mx-auto max-w-md z-10 p-3 rounded-xl bg-marker text-navy text-sm font-bold text-center shadow-dossier">
+            {message}
+          </div>
         )}
 
         {/* Current room pill (top-left) */}
-        <div className="absolute top-2.5 left-2.5 flex items-center gap-2 flex-wrap bg-navy/85 text-white px-3 py-1 rounded-xl text-[11px] font-bold backdrop-blur-sm border border-white/15">
+        <div className="absolute top-2.5 left-2.5 flex items-center gap-2 flex-wrap bg-navy/85 text-white px-3 py-1 rounded-xl text-xs font-bold backdrop-blur-sm border border-white/15">
           {readOnlyHost ? (
             <span>Bảng chỉ huy 3D • {peers.length} thám tử đang điều tra</span>
           ) : (
@@ -328,30 +459,61 @@ export function CrimeSceneMap({
         </div>
 
         {/* Camera Rotate Buttons (student only — NO Overview/2D toggle that leaks keys!) */}
+        <div className="absolute top-2.5 right-2.5 flex items-center gap-1 bg-navy/85 p-1 rounded-xl backdrop-blur-sm border border-white/15">
         {!readOnlyHost && webglOk && (
-          <div className="absolute top-2.5 right-2.5 flex items-center gap-1 bg-navy/85 p-1 rounded-xl backdrop-blur-sm border border-white/15">
+          <>
             <button
               type="button"
               onClick={() => setCameraYaw((y) => y - 0.5)}
-              className="px-2 py-1 rounded-lg text-[11px] font-bold text-white hover:bg-white/15 inline-flex items-center gap-1"
+              className="px-2 py-1 rounded-lg text-xs font-bold text-white hover:bg-white/15 inline-flex items-center gap-1"
               title="Xoay trái (phím Q)"
+              aria-label="Xoay trái"
             >
-              <RotateCcw className="w-3.5 h-3.5" /> Q
+              <RotateCcw className="w-4 h-4" /> <span className="hidden sm:inline">Q</span>
             </button>
             <button
               type="button"
               onClick={() => setCameraYaw((y) => y + 0.5)}
-              className="px-2 py-1 rounded-lg text-[11px] font-bold text-white hover:bg-white/15 inline-flex items-center gap-1"
+              className="px-2 py-1 rounded-lg text-xs font-bold text-white hover:bg-white/15 inline-flex items-center gap-1"
               title="Xoay phải (phím E)"
+              aria-label="Xoay phải"
             >
-              E <RotateCw className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">E</span> <RotateCw className="w-4 h-4" />
             </button>
-          </div>
+            <button
+              type="button"
+              onClick={() => setCloseUp((v) => !v)}
+              className="px-2 py-1 rounded-lg text-xs font-bold text-white hover:bg-white/15 inline-flex items-center gap-1"
+              title={closeUp ? 'Nhìn xa (phím Z)' : 'Nhìn gần (phím Z)'}
+              aria-label={closeUp ? 'Nhìn xa' : 'Nhìn gần'}
+            >
+              {closeUp ? <ZoomOut className="w-4 h-4" /> : <ZoomIn className="w-4 h-4" />} <span className="hidden sm:inline">Z</span>
+            </button>
+            <button
+              type="button"
+              onClick={cycleQuality}
+              className="px-2 py-1 rounded-lg text-xs font-bold text-white hover:bg-white/15 inline-flex items-center gap-1"
+              title="Đổi chất lượng đồ họa: Thấp, Vừa, Cao"
+            >
+              <Sparkles className="w-3.5 h-3.5" /> {QUALITY_LABEL[quality]}
+            </button>
+          </>
         )}
+          <button
+            type="button"
+            onClick={toggleExpanded}
+            className="px-2 py-1 rounded-lg text-xs font-bold bg-marker text-navy hover:bg-[#ffd84f] inline-flex items-center gap-1"
+            title={expanded ? 'Thu nhỏ (phím Esc)' : 'Phóng to toàn màn hình'}
+            aria-label={expanded ? 'Thu nhỏ' : 'Phóng to toàn màn hình'}
+          >
+            {expanded ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
+            <span className="hidden sm:inline">{expanded ? 'Thu nhỏ' : 'Phóng to'}</span>
+          </button>
+        </div>
 
         {/* Compact Mini-map (shows ONLY room names + your dot + Accusation Desk — NEVER leaks keys!) */}
         {!readOnlyHost && (
-          <div className="absolute bottom-2.5 right-2.5 w-32 h-22 bg-navy/80 border-2 border-amberx/60 rounded-xl p-1.5 backdrop-blur-sm pointer-events-none hidden sm:block">
+          <div className={`absolute right-2.5 ${expanded ? 'top-16 w-40' : 'bottom-2.5 w-32'} bg-navy/80 border-2 border-amberx/60 rounded-xl p-1.5 backdrop-blur-sm pointer-events-none hidden sm:block`}>
             <svg viewBox={`0 0 ${mapW} ${mapH}`} className="w-full h-auto block">
               {(caseData.rooms || []).map((r) => (
                 <rect
@@ -380,11 +542,19 @@ export function CrimeSceneMap({
           </div>
         )}
       </div>
+      {expanded && aside && <div className="hidden lg:block w-80 shrink-0 overflow-y-auto p-3 space-y-3">{aside}</div>}
+      </div>
 
       {/* On-screen D-Pad + Contextual Action Button (NO click-to-walk!) */}
       {!readOnlyHost && (
-        <div className="flex items-center justify-between gap-4 bg-paper p-3 rounded-2xl border-2 border-navy/15 shadow-card">
-          <div className="grid grid-cols-3 gap-1.5 select-none touch-none">
+        <div
+          className={
+            expanded
+              ? 'absolute bottom-0 inset-x-0 flex items-end justify-between gap-4 p-3 pb-[max(12px,env(safe-area-inset-bottom))] pointer-events-none [&_button]:pointer-events-auto'
+              : 'flex items-center justify-between gap-4 bg-paper p-3 rounded-2xl border-2 border-navy/15 shadow-card'
+          }
+        >
+          <div className={`grid grid-cols-3 gap-1.5 select-none touch-none ${expanded ? 'opacity-85 [@media(pointer:fine)]:hidden' : ''}`}>
             <div />
             <button
               type="button"
@@ -392,7 +562,7 @@ export function CrimeSceneMap({
               onPointerUp={() => setDir(0, 0)}
               onPointerLeave={() => setDir(0, 0)}
               onPointerCancel={() => setDir(0, 0)}
-              className="w-12 h-12 rounded-xl bg-navy text-white flex items-center justify-center active:bg-amberx shadow-sm"
+              className="w-12 h-12 rounded-xl bg-navy text-white flex items-center justify-center active:bg-marker active:text-navy shadow-sm"
               aria-label="Đi lên"
             >
               <ArrowUp className="w-6 h-6" />
@@ -404,7 +574,7 @@ export function CrimeSceneMap({
               onPointerUp={() => setDir(0, 0)}
               onPointerLeave={() => setDir(0, 0)}
               onPointerCancel={() => setDir(0, 0)}
-              className="w-12 h-12 rounded-xl bg-navy text-white flex items-center justify-center active:bg-amberx shadow-sm"
+              className="w-12 h-12 rounded-xl bg-navy text-white flex items-center justify-center active:bg-marker active:text-navy shadow-sm"
               aria-label="Đi trái"
             >
               <ArrowLeft className="w-6 h-6" />
@@ -415,7 +585,7 @@ export function CrimeSceneMap({
               onPointerUp={() => setDir(0, 0)}
               onPointerLeave={() => setDir(0, 0)}
               onPointerCancel={() => setDir(0, 0)}
-              className="w-12 h-12 rounded-xl bg-navy text-white flex items-center justify-center active:bg-amberx shadow-sm"
+              className="w-12 h-12 rounded-xl bg-navy text-white flex items-center justify-center active:bg-marker active:text-navy shadow-sm"
               aria-label="Đi xuống"
             >
               <ArrowDown className="w-6 h-6" />
@@ -426,16 +596,16 @@ export function CrimeSceneMap({
               onPointerUp={() => setDir(0, 0)}
               onPointerLeave={() => setDir(0, 0)}
               onPointerCancel={() => setDir(0, 0)}
-              className="w-12 h-12 rounded-xl bg-navy text-white flex items-center justify-center active:bg-amberx shadow-sm"
+              className="w-12 h-12 rounded-xl bg-navy text-white flex items-center justify-center active:bg-marker active:text-navy shadow-sm"
               aria-label="Đi phải"
             >
               <ArrowRight className="w-6 h-6" />
             </button>
           </div>
 
-          <div className="flex-1 flex flex-col items-end justify-center gap-2">
-            <div className="text-[11px] font-bold text-slate-500 hidden sm:block">
-              <strong>WASD / Mũi tên</strong> đi lại • <strong>Q / E</strong> xoay góc nhìn • <strong>Space / F</strong> tương tác
+          <div className={`flex-1 flex flex-col justify-center gap-2 ${expanded ? 'items-end [@media(pointer:fine)]:items-center' : 'items-end'}`}>
+            <div className={`text-xs font-bold hidden sm:block ${expanded ? 'order-last text-white bg-navy/80 px-3 py-1.5 rounded-lg' : 'text-slate-500'}`}>
+              <strong>WASD / Mũi tên</strong> đi lại • <strong>Q / E</strong> hoặc kéo chuột để xoay • <strong>Z</strong> nhìn gần • <strong>Space / F</strong> tương tác
             </div>
             {nearby ? (
               <button
@@ -443,14 +613,14 @@ export function CrimeSceneMap({
                 onClick={() => triggerNearby(nearby)}
                 className={`w-full sm:w-auto px-5 py-3.5 rounded-xl font-black text-sm inline-flex items-center justify-center gap-2 shadow-dossier transition ${
                   nearby.kind === 'search'
-                    ? 'bg-amberx text-white'
+                    ? 'bg-marker text-navy'
                     : nearby.kind === 'accusation'
                       ? eligibleToAccuse
                         ? 'bg-stamp text-white'
                         : 'bg-slate-600 text-white'
                       : nearby.status === 'LOCKED'
                         ? keysHeld > 0
-                          ? 'bg-amberx text-white'
+                          ? 'bg-marker text-navy'
                           : 'bg-stamp/85 text-white'
                         : 'bg-clue text-white'
                 }`}
@@ -474,7 +644,7 @@ export function CrimeSceneMap({
                 </span>
               </button>
             ) : (
-              <div className="px-4 py-3 rounded-xl bg-paper-dark text-xs font-bold text-slate-500 text-right">
+              <div className={`px-4 py-3 rounded-xl bg-paper-dark ${expanded ? 'hidden' : ''} text-xs font-bold text-slate-500 text-right`}>
                 Đi qua cửa vòm khám phá 6 phòng — lục soát thùng/góc phòng để tìm chìa khóa giấu kín!
               </div>
             )}
