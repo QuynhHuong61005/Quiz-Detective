@@ -664,6 +664,7 @@ export function PlayRoomPage() {
                 eligibleToAccuse={snap.me.eligibleToAccuse}
                 paused={Boolean(snap.paused || activeHotspot || talkSuspect || showAccuseModal || showNotebook)}
                 hud={statusBar(true)}
+                gateNote="Đồng hồ của phòng vẫn đang chạy."
                 message={connected ? toast : 'Mất kết nối, đang tự kết nối lại.'}
                 onMove={handleMove}
                 onInteractHotspot={handleOpenHotspot}
