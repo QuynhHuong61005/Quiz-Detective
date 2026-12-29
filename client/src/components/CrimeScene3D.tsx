@@ -149,7 +149,7 @@ export function CrimeScene3D(props: CrimeScene3DProps) {
     };
     let { w: vw, h: vh } = size();
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality === 'high' ? 1.75 : quality === 'medium' ? 1.5 : 1));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality === 'high' ? 1.75 : quality === 'medium' ? 1.5 : 1.4));
     renderer.setSize(vw, vh);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = readOnlyHost ? 1.05 : 1.15;
@@ -301,9 +301,12 @@ export function CrimeScene3D(props: CrimeScene3DProps) {
       const c = document.createElement('canvas');
       c.width = c.height = 128;
       const ctx = c.getContext('2d')!;
-      ctx.filter = 'blur(11px)';
+      // Safari has no ctx.filter, which left hard black squares. Draw off-canvas, keep only the soft shadow.
+      ctx.shadowColor = '#000';
+      ctx.shadowBlur = 22;
+      ctx.shadowOffsetX = 200;
       ctx.fillStyle = '#000';
-      ctx.fillRect(26, 26, 76, 76);
+      ctx.fillRect(26 - 200, 26, 76, 76);
       return new THREE.CanvasTexture(c);
     })();
     const blobMat = new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, opacity: 0.62, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1 });
