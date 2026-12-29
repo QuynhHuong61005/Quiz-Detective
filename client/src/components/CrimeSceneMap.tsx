@@ -43,6 +43,20 @@ function readSavedQuality(): GraphicsQuality | null {
   }
 }
 
+/** iPhone Safari cannot go full screen from a page; swiping its bars away is the closest it gets */
+const canFullscreen = () => document.fullscreenEnabled === true && 'requestFullscreen' in document.documentElement;
+const isInstalled = () =>
+  window.matchMedia?.('(display-mode: standalone), (display-mode: fullscreen)').matches ||
+  (navigator as Navigator & { standalone?: boolean }).standalone === true;
+const TIP_KEY = 'ptt_swipe_tip';
+function tipDismissed() {
+  try {
+    return localStorage.getItem(TIP_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 /** Phones start light; desktops start at full quality and step down if the frame rate drops */
 function defaultQuality(): GraphicsQuality {
   const touch = window.matchMedia?.('(pointer: coarse)').matches;
@@ -125,6 +139,9 @@ export function CrimeSceneMap({
   const [webglOk, setWebglOk] = useState(true);
   const [closeUp, setCloseUp] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const scrollBeforeRef = useRef<number | null>(null);
+  const [barsHidden, setBarsHidden] = useState(false);
+  const [tipOpen, setTipOpen] = useState(() => !canFullscreen() && !isInstalled() && !tipDismissed());
   const [quality, setQuality] = useState<GraphicsQuality>(() => readSavedQuality() ?? defaultQuality());
   const autoQualityRef = useRef(readSavedQuality() === null);
   const pendingMoveRef = useRef(false);
@@ -170,6 +187,7 @@ export function CrimeSceneMap({
       setExpanded(false);
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     } else {
+      scrollBeforeRef.current = window.scrollY; // read before the map leaves the page flow
       setExpanded(true);
       document.documentElement.requestFullscreen?.().catch(() => {});
     }
@@ -180,19 +198,44 @@ export function CrimeSceneMap({
     const onChange = () => {
       if (!document.fullscreenElement) setExpanded(false); // Esc or F11
     };
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const { overflow, minHeight } = document.body.style;
+    const viaScroll = !canFullscreen() && !isInstalled();
+    // iPhone Safari only tucks its bars away when the page itself scrolls, so keep the page
+    // scrollable and tall behind the map there. Everywhere else, lock it.
+    if (viaScroll) document.body.style.minHeight = 'calc(100lvh + 600px)';
+    else document.body.style.overflow = 'hidden';
+
+    // 100svh is the height with the bars showing: a taller window means they are gone
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:fixed;top:0;width:0;height:100svh;visibility:hidden;pointer-events:none';
+    document.body.appendChild(probe);
+    const measure = () => setBarsHidden(window.innerHeight > probe.offsetHeight + 20);
+    measure();
+    window.addEventListener('resize', measure);
     document.addEventListener('fullscreenchange', onChange);
     return () => {
+      window.removeEventListener('resize', measure);
+      probe.remove();
       document.body.style.overflow = overflow;
+      document.body.style.minHeight = minHeight;
       document.removeEventListener('fullscreenchange', onChange);
     };
+  }, [expanded]);
+
+  // Back to where the page was, once the map has its normal size again
+  useEffect(() => {
+    const y = scrollBeforeRef.current;
+    if (expanded || y === null) return;
+    scrollBeforeRef.current = null;
+    const id = requestAnimationFrame(() => window.scrollTo(0, y));
+    return () => cancelAnimationFrame(id);
   }, [expanded]);
 
   // The game ended or moved on while the map was full screen
   useEffect(
     () => () => {
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      if (scrollBeforeRef.current !== null) window.scrollTo(0, 0);
     },
     [],
   );
@@ -414,7 +457,7 @@ export function CrimeSceneMap({
 
   return (
     <div className={expanded ? 'fixed inset-0 !m-0 z-40 bg-navy flex flex-col' : 'space-y-3'}>
-      {expanded && hud && <div className="shrink-0 text-white px-3 py-2">{hud}</div>}
+      {expanded && hud && <div className="shrink-0 text-white pt-2 pb-2 [@media(max-height:480px)]:pt-1 [@media(max-height:480px)]:pb-1 pl-[max(12px,env(safe-area-inset-left))] pr-[max(12px,env(safe-area-inset-right))]">{hud}</div>}
       <div className={expanded ? 'flex-1 min-h-0 flex' : ''}>
       {/* 3D Viewport (Fog-of-War & hidden keys on student screen; full overview on Host!) */}
       <div className={`relative overflow-hidden bg-[#0E1525] ${expanded ? 'flex-1 min-w-0' : 'rounded-2xl border-4 border-navy shadow-dossier'}`}>
@@ -443,6 +486,27 @@ export function CrimeSceneMap({
           <canvas ref={fallbackCanvasRef} width={960} height={640} className={`w-full block ${expanded ? 'h-full object-contain' : 'h-auto'}`} />
         )}
 
+        {expanded && tipOpen && !barsHidden && !message && (
+          <div className="absolute top-14 inset-x-3 mx-auto max-w-sm z-10 p-3 rounded-xl bg-paper text-navy text-sm shadow-dossier flex items-start gap-3">
+            <p className="flex-1">
+              <strong>Vuốt lên trên khung game</strong> để ẩn thanh địa chỉ. Nếu vẫn còn, mở menu cạnh địa chỉ web rồi chọn “Ẩn thanh
+              công cụ”.
+            </p>
+            <button
+              type="button"
+              className="btn-amber !px-3 !py-1.5 text-sm shrink-0"
+              onClick={() => {
+                setTipOpen(false);
+                try {
+                  localStorage.setItem(TIP_KEY, '1');
+                } catch {}
+              }}
+            >
+              Đã hiểu
+            </button>
+          </div>
+        )}
+
         {expanded && message && (
           <div role="status" className="absolute top-16 inset-x-3 mx-auto max-w-md z-10 p-3 rounded-xl bg-marker text-navy text-sm font-bold text-center shadow-dossier">
             {message}
@@ -450,7 +514,7 @@ export function CrimeSceneMap({
         )}
 
         {/* Current room pill (top-left) */}
-        <div className="absolute top-2.5 left-2.5 flex items-center gap-2 flex-wrap bg-navy/85 text-white px-3 py-1 rounded-xl text-xs font-bold backdrop-blur-sm border border-white/15">
+        <div className={`absolute top-2.5 ${expanded ? 'left-[max(10px,env(safe-area-inset-left))]' : 'left-2.5'} flex items-center gap-2 flex-wrap bg-navy/85 text-white px-3 py-1 rounded-xl text-xs font-bold backdrop-blur-sm border border-white/15`}>
           {readOnlyHost ? (
             <span>Bảng chỉ huy 3D • {peers.length} thám tử đang điều tra</span>
           ) : (
@@ -459,7 +523,7 @@ export function CrimeSceneMap({
         </div>
 
         {/* Camera Rotate Buttons (student only — NO Overview/2D toggle that leaks keys!) */}
-        <div className="absolute top-2.5 right-2.5 flex items-center gap-1 bg-navy/85 p-1 rounded-xl backdrop-blur-sm border border-white/15">
+        <div className={`absolute top-2.5 ${expanded ? 'right-[max(10px,env(safe-area-inset-right))]' : 'right-2.5'} flex items-center gap-1 bg-navy/85 p-1 rounded-xl backdrop-blur-sm border border-white/15`}>
         {!readOnlyHost && webglOk && (
           <>
             <button
@@ -469,7 +533,7 @@ export function CrimeSceneMap({
               title="Xoay trái (phím Q)"
               aria-label="Xoay trái"
             >
-              <RotateCcw className="w-4 h-4" /> <span className="hidden sm:inline">Q</span>
+              <RotateCcw className="w-4 h-4" /> <span className="hidden sm:inline [@media(pointer:coarse)]:!hidden">Q</span>
             </button>
             <button
               type="button"
@@ -478,7 +542,7 @@ export function CrimeSceneMap({
               title="Xoay phải (phím E)"
               aria-label="Xoay phải"
             >
-              <span className="hidden sm:inline">E</span> <RotateCw className="w-4 h-4" />
+              <span className="hidden sm:inline [@media(pointer:coarse)]:!hidden">E</span> <RotateCw className="w-4 h-4" />
             </button>
             <button
               type="button"
@@ -487,7 +551,7 @@ export function CrimeSceneMap({
               title={closeUp ? 'Nhìn xa (phím Z)' : 'Nhìn gần (phím Z)'}
               aria-label={closeUp ? 'Nhìn xa' : 'Nhìn gần'}
             >
-              {closeUp ? <ZoomOut className="w-4 h-4" /> : <ZoomIn className="w-4 h-4" />} <span className="hidden sm:inline">Z</span>
+              {closeUp ? <ZoomOut className="w-4 h-4" /> : <ZoomIn className="w-4 h-4" />} <span className="hidden sm:inline [@media(pointer:coarse)]:!hidden">Z</span>
             </button>
             <button
               type="button"
@@ -513,7 +577,7 @@ export function CrimeSceneMap({
 
         {/* Compact Mini-map (shows ONLY room names + your dot + Accusation Desk — NEVER leaks keys!) */}
         {!readOnlyHost && (
-          <div className={`absolute right-2.5 ${expanded ? 'top-16 w-40' : 'bottom-2.5 w-32'} bg-navy/80 border-2 border-amberx/60 rounded-xl p-1.5 backdrop-blur-sm pointer-events-none hidden sm:block`}>
+          <div className={`absolute ${expanded ? 'top-16 right-[max(10px,env(safe-area-inset-right))] w-40 [@media(max-height:480px)]:top-14 [@media(max-height:480px)]:w-28' : 'right-2.5 bottom-2.5 w-32'} bg-navy/80 border-2 border-amberx/60 rounded-xl p-1.5 backdrop-blur-sm pointer-events-none hidden sm:block`}>
             <svg viewBox={`0 0 ${mapW} ${mapH}`} className="w-full h-auto block">
               {(caseData.rooms || []).map((r) => (
                 <rect
@@ -550,7 +614,7 @@ export function CrimeSceneMap({
         <div
           className={
             expanded
-              ? 'absolute bottom-0 inset-x-0 flex items-end justify-between gap-4 p-3 pb-[max(12px,env(safe-area-inset-bottom))] pointer-events-none [&_button]:pointer-events-auto'
+              ? 'absolute bottom-0 inset-x-0 flex items-end justify-between gap-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] pl-[max(12px,env(safe-area-inset-left))] pr-[max(12px,env(safe-area-inset-right))] pointer-events-none [&_button]:pointer-events-auto'
               : 'flex items-center justify-between gap-4 bg-paper p-3 rounded-2xl border-2 border-navy/15 shadow-card'
           }
         >
@@ -604,7 +668,7 @@ export function CrimeSceneMap({
           </div>
 
           <div className={`flex-1 flex flex-col justify-center gap-2 ${expanded ? 'items-end [@media(pointer:fine)]:items-center' : 'items-end'}`}>
-            <div className={`text-xs font-bold hidden sm:block ${expanded ? 'order-last text-white bg-navy/80 px-3 py-1.5 rounded-lg' : 'text-slate-500'}`}>
+            <div className={`text-xs font-bold hidden sm:block [@media(pointer:coarse)]:!hidden ${expanded ? 'order-last text-white bg-navy/80 px-3 py-1.5 rounded-lg' : 'text-slate-500'}`}>
               <strong>WASD / Mũi tên</strong> đi lại • <strong>Q / E</strong> hoặc kéo chuột để xoay • <strong>Z</strong> nhìn gần • <strong>Space / F</strong> tương tác
             </div>
             {nearby ? (
