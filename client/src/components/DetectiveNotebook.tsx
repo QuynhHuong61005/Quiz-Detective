@@ -68,7 +68,7 @@ export function DetectiveNotebook({
                   <XCircle className="w-4 h-4 text-stamp shrink-0 mt-0.5" />
                 )}
                 <div>
-                  <span className="font-extrabold mr-1.5">
+                  <span className="font-bold mr-1.5">
                     #{idx + 1} [{c.sourceTag || c.attrLabel}]:
                   </span>
                   <span>{c.text}</span>
@@ -124,13 +124,13 @@ export function DetectiveNotebook({
                 }`}
               >
                 {isEliminated && !selectionMode && (
-                  <div className="eliminated-stamp absolute top-3 right-3 px-2 py-0.5 text-[11px] font-black rounded pointer-events-none z-10">
+                  <div className="eliminated-stamp absolute top-3 right-3 px-2 py-0.5 text-xs font-black rounded pointer-events-none z-10">
                     LOẠI TRỪ
                   </div>
                 )}
 
                 {selectionMode && isSelected && (
-                  <div className="absolute top-2.5 right-2.5 bg-stamp text-white text-[11px] font-extrabold px-2 py-0.5 rounded-full">
+                  <div className="absolute top-2.5 right-2.5 bg-stamp text-white text-xs font-bold px-2 py-0.5 rounded-full">
                     ĐÃ CHỌN
                   </div>
                 )}
@@ -142,7 +142,7 @@ export function DetectiveNotebook({
                     <div className="text-xs text-slate-600 truncate">{s.role}</div>
                     {clues.length > 0 && (
                       <div
-                        className={`mt-1 inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+                        className={`mt-1 inline-flex items-center gap-1 text-xs font-bold px-1.5 py-0.5 rounded-full ${
                           conflict
                             ? 'bg-stamp-light text-stamp'
                             : 'bg-clue-light text-clue'
@@ -155,7 +155,7 @@ export function DetectiveNotebook({
                 </div>
 
                 {suspectStatements?.[s.id] && (
-                  <p className="text-[11px] italic text-slate-700 bg-paper-dark/50 rounded-lg p-2 mb-2 leading-snug">
+                  <p className="text-xs italic text-slate-700 bg-paper-dark/50 rounded-lg p-2 mb-2 leading-snug">
                     “{suspectStatements[s.id]}”
                   </p>
                 )}
@@ -178,7 +178,7 @@ export function DetectiveNotebook({
                         <dd
                           className={`text-right font-semibold ${
                             posMatch
-                              ? 'text-clue font-extrabold'
+                              ? 'text-clue font-bold'
                               : negHit
                                 ? 'text-stamp line-through'
                                 : 'text-ink'

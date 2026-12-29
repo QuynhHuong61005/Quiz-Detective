@@ -353,11 +353,11 @@ export function QuizBuilderPage() {
     <div className="max-w-5xl mx-auto px-4 py-8 space-y-6">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
-          <h1 className="font-display font-black text-navy text-3xl">
-            {editId ? 'Chỉnh sửa bộ câu hỏi' : 'Soạn & Nhập bộ câu hỏi'}
+          <h1 className="font-display font-black text-navy text-4xl">
+            {editId ? 'Chỉnh sửa bộ câu hỏi' : 'Soạn bộ câu hỏi'}
           </h1>
           <p className="text-sm text-slate-600">
-            Hỗ trợ đủ 7 nguồn nhập — mọi câu hỏi đều qua màn hình xem trước kiểm tra lỗi trùng & công thức KaTeX.
+            Gõ tay hoặc nhập từ file, rồi xem lại từng câu trước khi lưu. Câu trùng và công thức sai sẽ được đánh dấu.
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -365,7 +365,7 @@ export function QuizBuilderPage() {
             <Save className="w-4 h-4" /> Lưu bộ đề
           </button>
           <button type="button" disabled={busy} onClick={() => handleSave(true)} className="btn-amber">
-            <Play className="w-4 h-4" /> Lưu & Mở phòng ngay
+            <Play className="w-4 h-4" /> Lưu và mở phòng
           </button>
         </div>
       </div>
@@ -566,7 +566,7 @@ export function QuizBuilderPage() {
                 const f = e.target.files?.[0];
                 if (f) handleOcrImage(f);
               }}
-              className="block w-full text-sm file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:bg-amberx file:text-white file:font-bold"
+              className="block w-full text-sm file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:bg-marker file:text-navy file:font-bold"
             />
             {ocrStatus && (
               <div className="text-xs font-bold text-amber-900 bg-amberx-light px-3 py-2 rounded-xl flex items-center gap-2">
@@ -669,7 +669,7 @@ export function QuizBuilderPage() {
             <Save className="w-4 h-4" /> Lưu bộ đề
           </button>
           <button type="button" disabled={busy} onClick={() => handleSave(true)} className="btn-amber">
-            <Play className="w-4 h-4" /> Lưu & Mở phòng ngay
+            <Play className="w-4 h-4" /> Lưu và mở phòng
           </button>
         </div>
       </div>

@@ -29,7 +29,7 @@ describe('Detective Engine (Cluedo Deduction + Contradiction)', () => {
         expect(statements[suspect.id]).toBe(suspect.lieStatement);
 
         const evOpts = buildAccusationEvidenceOptions(caseData, suspect.id);
-        expect(evOpts).toHaveLength(4);
+        expect(evOpts).toHaveLength(caseData.suspects.length);
         expect(evOpts.some((o) => o.id === `ev_${suspect.id}`)).toBe(true);
       }
     }

@@ -269,7 +269,7 @@ export function QuestionPreviewEditor({ questions, onChange }: Props) {
               />
               {q.prompt.includes('$') && (
                 <div className="mt-1.5 px-3 py-1.5 rounded-lg bg-white border border-navy/10 text-sm">
-                  <span className="text-[11px] font-bold text-slate-400 mr-2">Xem trước:</span>
+                  <span className="text-xs font-bold text-slate-400 mr-2">Xem trước:</span>
                   <MathText text={q.prompt} />
                 </div>
               )}

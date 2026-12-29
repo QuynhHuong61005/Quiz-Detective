@@ -1,21 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import {
-  Search,
-  Zap,
-  Compass,
-  BookOpen,
-  FilePlus2,
-  ShieldCheck,
-  Users,
-  Sparkles,
-  ArrowRight,
-  Award,
-} from 'lucide-react';
+import { Compass } from 'lucide-react';
 import type { DetectiveCaseData } from '@shared/types';
 import { apiFetch } from '../lib/api';
 import { LaunchRoomModal } from '../components/LaunchRoomModal';
 import { SuspectAvatar } from '../components/SuspectAvatar';
+import { caseCover } from '../lib/covers';
+
+const STEPS = [
+  { title: 'Quét mã vào phòng', text: 'Giáo viên chiếu mã QR. Học sinh nhập tên là vào được, không cài app.' },
+  { title: 'Lục soát hiện trường', text: 'Đi qua 6 căn phòng 3D. Mỗi vật chứng là một câu hỏi ôn tập.' },
+  { title: 'Mở manh mối', text: 'Trả lời đúng để loại dần nghi phạm. Sai thì vật chứng bị khóa 60 giây.' },
+  { title: 'Buộc tội', text: 'Đúng từ nửa số câu trở lên thì được chỉ ra thủ phạm và bằng chứng.' },
+];
+
+const SOURCES = ['Gõ trực tiếp', 'Dán văn bản', 'Excel, CSV', 'Google Sheets', 'Word, PDF', 'Ảnh chụp đề giấy', 'AI soạn từ giáo án'];
 
 export function HomePage() {
   const navigate = useNavigate();
@@ -48,150 +47,142 @@ export function HomePage() {
   };
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-8 space-y-10">
-      {/* Hero section */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-        <div className="lg:col-span-7 space-y-5">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amberx-light border border-amberx/40 text-amber-900 text-xs font-extrabold uppercase tracking-wide">
-            <Sparkles className="w-3.5 h-3.5" /> Quiz thời gian thực • Suỹ luận kiểu Cluedo
-          </div>
-
-          <h1 className="font-display font-black text-4xl sm:text-5xl text-navy leading-tight">
-            Mỗi bài ôn tập là một <span className="text-amberx">vụ án</span> cần phá!
-          </h1>
-
-          <p className="text-slate-700 text-base sm:text-lg max-w-xl leading-relaxed">
-            Học sinh quét mã QR vào chơi trong dưới 1 phút — không cần cài app, không cần tài khoản.
-            Trả lời đúng mở manh mối, gạch bỏ nghi phạm trong Sổ tay thám tử và tìm ra thủ phạm!
-          </p>
-
-          <div className="flex flex-wrap gap-3 pt-1">
-            <button
-              type="button"
-              disabled={!quickQuiz}
-              onClick={() => setShowQuickLaunch(true)}
-              className="btn-amber text-base"
-            >
-              <Zap className="w-5 h-5" />
-              Mở phòng nhanh (không cần đăng nhập)
-            </button>
-            <Link to="/solo" className="btn-teal text-base">
-              <Compass className="w-5 h-5" />
-              Tự luyện một mình
-            </Link>
-          </div>
-
-          <div className="flex items-center gap-5 text-xs font-semibold text-slate-600 flex-wrap pt-1">
-            <span className="inline-flex items-center gap-1.5">
-              <ShieldCheck className="w-4 h-4 text-clue" /> Đủ 5 dạng câu hỏi + KaTeX
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <Users className="w-4 h-4 text-navy" /> Chơi cá nhân & Theo đội
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <Award className="w-4 h-4 text-amberx" /> Mã Thám tử lưu cấp bậc
-            </span>
-          </div>
-        </div>
-
-        {/* Join room card */}
-        <div className="lg:col-span-5">
-          <div className="dossier-card p-6 bg-paper border-navy/25 space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-xl bg-navy text-amberx flex items-center justify-center">
-                <Search className="w-5 h-5" strokeWidth={2.5} />
-              </div>
-              <div>
-                <h2 className="font-display font-black text-navy text-xl">Vào phòng chơi ngay</h2>
-                <p className="text-xs text-slate-500 font-medium">Dành cho học sinh — không cần tài khoản</p>
-              </div>
-            </div>
-
-            <form onSubmit={handleJoin} className="space-y-3">
-              <input
-                type="text"
-                maxLength={8}
-                value={roomCode}
-                onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
-                placeholder="NHẬP MÃ PHÒNG (VD: AB12CD)"
-                className="input-field text-center text-2xl font-black tracking-[0.2em] uppercase !py-3.5"
-              />
-              {joinError && <p className="text-xs font-bold text-stamp">{joinError}</p>}
-              <button type="submit" className="btn-primary w-full text-base !py-3.5">
-                Tham gia điều tra <ArrowRight className="w-5 h-5" />
+    <div>
+      <section className="relative bg-navy text-white overflow-hidden">
+        <img
+          src="/covers/hero.webp"
+          alt="Cảnh trong game: thám tử đứng trước hiện trường căng dây trong thư phòng"
+          className="absolute inset-0 w-full h-full object-cover object-[50%_60%]"
+        />
+        <div
+          className="absolute inset-0"
+          style={{ background: 'linear-gradient(90deg, rgba(10,17,23,.93) 0%, rgba(10,17,23,.78) 38%, rgba(10,17,23,.12) 72%), linear-gradient(0deg, rgba(10,17,23,.55), rgba(10,17,23,0) 40%)' }}
+        />
+        <div className="absolute inset-0 bg-[#0a1117]/50 lg:hidden" />
+        <div className="relative max-w-6xl mx-auto px-4 py-10 sm:py-16 lg:py-20 grid lg:grid-cols-[1fr_360px] gap-8 lg:gap-14 items-center">
+          <div className="space-y-5">
+            <h1 className="font-display font-bold text-5xl sm:text-6xl lg:text-7xl leading-[1.02]">
+              Mỗi bài ôn tập là một vụ án
+            </h1>
+            <p className="text-base sm:text-lg text-slate-100 max-w-[46ch] leading-relaxed">
+              Cả lớp cùng vào hiện trường 3D, trả lời câu hỏi để thu thập manh mối, rồi chỉ ra kẻ đang nói dối.
+            </p>
+            <div className="flex flex-wrap gap-3 pt-1">
+              <button
+                type="button"
+                disabled={!quickQuiz}
+                onClick={() => setShowQuickLaunch(true)}
+                className="btn-primary !bg-white !text-navy hover:!bg-slate-200"
+              >
+                Mở phòng cho lớp
               </button>
-            </form>
-
-            <div className="pt-3 border-t border-navy/10 grid grid-cols-2 gap-2">
-              <Link to="/library" className="btn-outline !text-xs !py-2">
-                <BookOpen className="w-4 h-4" /> Kho 150 câu có sẵn
-              </Link>
-              <Link to="/builder" className="btn-outline !text-xs !py-2">
-                <FilePlus2 className="w-4 h-4" /> Nhập đề / AI / OCR
+              <Link to="/solo" className="btn-outline !bg-navy/60 !text-white !border-white/60 hover:!bg-navy">
+                <Compass className="w-5 h-5" /> Chơi một mình
               </Link>
             </div>
+            <p className="text-sm text-slate-300">Giáo viên mở phòng được ngay, chưa cần đăng nhập.</p>
           </div>
+
+          {/* Join form, shaped like the scene markers in the game */}
+          <form onSubmit={handleJoin} className="order-first lg:order-none relative bg-marker text-navy rounded-2xl p-5 sm:p-6 space-y-3 shadow-2xl">
+            <label htmlFor="room-code" className="block font-display font-bold text-3xl leading-none">
+              Nhập mã phòng
+            </label>
+            <input
+              id="room-code"
+              type="text"
+              maxLength={8}
+              autoComplete="off"
+              autoCapitalize="characters"
+              spellCheck={false}
+              value={roomCode}
+              onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
+              placeholder="AB12CD"
+              aria-describedby="room-code-help"
+              aria-invalid={Boolean(joinError)}
+              className="w-full rounded-xl border-2 border-navy bg-white px-3 py-3 text-center font-display font-bold text-4xl tracking-[0.14em] uppercase placeholder:text-slate-300 focus:outline-none focus:ring-4 focus:ring-navy/30"
+            />
+            <button type="submit" className="btn-primary w-full text-lg !py-3.5">
+              Vào phòng
+            </button>
+            <p id="room-code-help" className="text-sm font-semibold" role={joinError ? 'alert' : undefined}>
+              {joinError || 'Mã gồm 6 ký tự, xem trên màn chiếu của giáo viên.'}
+            </p>
+          </form>
         </div>
       </section>
 
-      {/* 3 Core Principles */}
-      <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="dossier-card p-5 space-y-2 bg-paper">
-          <div className="text-2xl">⚡</div>
-          <h3 className="font-display font-bold text-navy">Vào lớp dưới 1 phút</h3>
-          <p className="text-sm text-slate-600">
-            Quét mã QR, nhập tên hiển thị là sẵn sàng. Tự động khôi phục điểm nếu rớt mạng hay tải lại trang.
-          </p>
-        </div>
-        <div className="dossier-card p-5 space-y-2 bg-paper">
-          <div className="text-2xl">📚</div>
-          <h3 className="font-display font-bold text-navy">7 nguồn nhập câu hỏi</h3>
-          <p className="text-sm text-slate-600">
-            Gõ tay, dán văn bản, Excel/CSV, Google Sheets, Word, PDF, chụp ảnh OCR và AI soạn từ giáo án.
-          </p>
-        </div>
-        <div className="dossier-card p-5 space-y-2 bg-paper">
-          <div className="text-2xl">🧩</div>
-          <h3 className="font-display font-bold text-navy">Sai vẫn học được bài</h3>
-          <p className="text-sm text-slate-600">
-            Không ai bị loại ra ngồi chờ! Hết 3 lượt sai vẫn mở manh mối, xem giải thích và ôn lại câu làm sai cuối ván.
-          </p>
-        </div>
-      </section>
-
-      {/* 4 Built-in Detective Cases */}
-      {cases.length > 0 && (
-        <section className="space-y-4">
-          <div className="flex items-center justify-between gap-3 flex-wrap">
-            <h2 className="font-display font-black text-navy text-2xl">4 hồ sơ vụ án dựng sẵn</h2>
-            <span className="text-xs font-bold text-slate-500">Thủ phạm thay đổi ngẫu nhiên mỗi ván</span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {cases.map((c) => (
-              <div key={c.id} className="dossier-card p-4 space-y-3 bg-paper flex flex-col">
-                <div className="flex items-center gap-2">
-                  <div
-                    className="w-3 h-3 rounded-full shrink-0"
-                    style={{ backgroundColor: c.accentColor }}
-                  />
-                  <span className="text-[11px] font-extrabold uppercase tracking-wide text-slate-500">
-                    {c.theme}
-                  </span>
+      <div className="max-w-6xl mx-auto px-4 space-y-14 pt-12">
+        <section>
+          <h2 className="font-display font-bold text-navy text-3xl sm:text-4xl">Một ván chơi diễn ra thế nào</h2>
+          <ol className="mt-6 grid sm:grid-cols-2 lg:grid-cols-4 gap-x-8 gap-y-6">
+            {STEPS.map((s, i) => (
+              <li key={s.title} className="flex lg:block gap-4">
+                <span className="scene-marker w-12 h-14 text-3xl">{i + 1}</span>
+                <div className="lg:mt-3">
+                  <h3 className="font-display font-bold text-navy text-2xl leading-tight">{s.title}</h3>
+                  <p className="text-sm text-slate-700 mt-1 leading-relaxed">{s.text}</p>
                 </div>
-                <h3 className="font-display font-bold text-navy text-base leading-snug">{c.title}</h3>
-                <p className="text-xs text-slate-600 flex-1">{c.summary}</p>
-                <div className="flex -space-x-2 pt-1">
-                  {c.suspects.slice(0, 5).map((s) => (
-                    <div key={s.id} className="rounded-xl ring-2 ring-paper overflow-hidden">
-                      <SuspectAvatar suspect={s} size={36} />
-                    </div>
-                  ))}
-                </div>
-              </div>
+              </li>
             ))}
-          </div>
+          </ol>
         </section>
-      )}
+
+        {cases.length > 0 && (
+          <section>
+            <h2 className="font-display font-bold text-navy text-3xl sm:text-4xl">Chọn vụ án để điều tra</h2>
+            <p className="text-slate-700 mt-1">Mỗi vụ có 6 nghi phạm. Thủ phạm đổi ngẫu nhiên sau mỗi ván.</p>
+            <div className="mt-6 grid md:grid-cols-2 gap-5">
+              {cases.map((c) => (
+                <Link
+                  key={c.id}
+                  to={`/solo?caseId=${c.id}`}
+                  className="group relative block rounded-2xl overflow-hidden bg-navy text-white aspect-[4/3] sm:aspect-[16/10]"
+                >
+                  <img
+                    src={caseCover(c.slug)}
+                    alt=""
+                    loading="lazy"
+                    className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                  />
+                  <div className="absolute inset-0" style={{ background: 'linear-gradient(0deg, rgba(10,17,23,.94) 12%, rgba(10,17,23,.6) 42%, rgba(10,17,23,0) 70%)' }} />
+                  <div className="absolute inset-x-0 bottom-0 p-4 sm:p-5">
+                    <h3 className="font-display font-bold text-2xl sm:text-3xl leading-tight">{c.title}</h3>
+                    <p className="text-sm text-slate-200 mt-1 line-clamp-2 max-w-[60ch]">{c.summary}</p>
+                    <div className="flex items-center justify-between gap-3 mt-3">
+                      <div className="flex gap-1">
+                        {c.suspects.map((s) => (
+                          <SuspectAvatar key={s.id} suspect={s} size={34} />
+                        ))}
+                      </div>
+                      <span className="text-sm font-bold bg-marker text-navy px-3 py-1.5 rounded-lg shrink-0">Chơi vụ này</span>
+                    </div>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
+
+        <section className="grid lg:grid-cols-2 gap-8 lg:gap-14 items-start border-t border-navy/20 pt-10">
+          <div>
+            <h2 className="font-display font-bold text-navy text-3xl sm:text-4xl">Dùng đề của bạn</h2>
+            <p className="text-slate-700 mt-2 leading-relaxed max-w-[52ch]">
+              Có sẵn 150 câu Tiếng Anh, Toán tư duy, Lịch sử và Đời sống. Hoặc đưa đề của bạn vào từ bất kỳ nguồn nào ở
+              đây, xem lại rồi mở phòng.
+            </p>
+            <div className="flex flex-wrap gap-3 mt-5">
+              <Link to="/builder" className="btn-primary">Soạn đề mới</Link>
+              <Link to="/library" className="btn-outline">Xem kho đề</Link>
+            </div>
+          </div>
+          <ul className="grid grid-cols-2 gap-x-8">
+            {SOURCES.map((s) => (
+              <li key={s} className="py-3 border-b border-navy/20 font-semibold text-navy">{s}</li>
+            ))}
+          </ul>
+        </section>
+      </div>
 
       {showQuickLaunch && quickQuiz && (
         <LaunchRoomModal

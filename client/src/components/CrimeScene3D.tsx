@@ -1,13 +1,33 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
   DETECTIVE_AVATARS,
   type DetectiveCaseData,
   type ExplorationHotspotState,
   type ExplorationPeerPos,
   type MapKeySpotDef,
+  type MapRoomDef,
 } from '@shared/types';
-import { buildMapWallRects, getRoomAtPosition, MAP_HEIGHT, MAP_WIDTH } from '@shared/mapCollision';
+import { buildMapWallRects, getRoomAtPosition, MAP_HEIGHT, MAP_WIDTH, SOLID_PROP_KINDS } from '@shared/mapCollision';
+import { buildCharacter, type CharacterRig } from './scene3d/characters';
+import {
+  boxGeo,
+  buildEvidence,
+  buildProp,
+  buildSearchSpot,
+  STAGE_HEIGHT,
+  TOP_HEIGHT,
+  type BuiltProp,
+  type PropDef,
+} from './scene3d/props';
+import { disposeMaterials, disposeSurfaces, plain, surfaceMaterial, type SurfaceKind } from './scene3d/textures';
+
+export type GraphicsQuality = 'low' | 'medium' | 'high';
 
 interface CrimeScene3DProps {
   caseData: DetectiveCaseData;
@@ -19,895 +39,767 @@ interface CrimeScene3DProps {
   myName: string;
   eligibleToAccuse: boolean;
   cameraYaw: number;
+  closeUp?: boolean;
+  quality: GraphicsQuality;
+  /** Fill the parent instead of keeping a fixed shape (full-screen play) */
+  fill?: boolean;
   readOnlyHost?: boolean;
+  onYawDrag?: (delta: number) => void;
+  /** Frame rate stayed too low for this quality level */
+  onTooSlow?: () => void;
   onWebGLUnsupported?: () => void;
 }
 
-const SCALE = 1 / 20; // 1800x1200 -> 90x60 3D world units
+const SCALE = 1 / 20; // 1800x1200 -> 90x60 world units
+const WALL_H = 4.6;
+const POOL = 5; // room lamps lit at once; a constant count avoids shader recompiles
 
-function makeProceduralTexture(kind: 'wood' | 'tile' | 'rug' | 'tape' | 'wallpaper', baseColor = '#C8B598'): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
-  const ctx = c.getContext('2d')!;
-
-  if (kind === 'wood') {
-    ctx.fillStyle = baseColor;
-    ctx.fillRect(0, 0, 256, 256);
-    for (let y = 0; y < 256; y += 32) {
-      ctx.fillStyle = y % 64 === 0 ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.04)';
-      ctx.fillRect(0, y, 256, 30);
-      ctx.strokeStyle = 'rgba(60,35,15,0.28)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(256, y);
-      ctx.stroke();
-      const offset = (y / 32) % 2 === 0 ? 64 : 160;
-      ctx.beginPath();
-      ctx.moveTo(offset, y);
-      ctx.lineTo(offset, y + 32);
-      ctx.stroke();
-    }
-    // Subtle wood grain
-    for (let i = 0; i < 90; i++) {
-      ctx.fillStyle = 'rgba(55,32,12,0.06)';
-      ctx.fillRect((i * 47) % 256, (i * 23) % 256, 28, 2);
-    }
-  } else if (kind === 'tile') {
-    for (let y = 0; y < 256; y += 32) {
-      for (let x = 0; x < 256; x += 32) {
-        ctx.fillStyle = (x / 32 + y / 32) % 2 === 0 ? baseColor : 'rgba(255,255,255,0.45)';
-        ctx.fillRect(x, y, 32, 32);
-        ctx.strokeStyle = 'rgba(30,41,59,0.16)';
-        ctx.strokeRect(x, y, 32, 32);
-      }
-    }
-  } else if (kind === 'rug') {
-    ctx.fillStyle = '#7F1D1D';
-    ctx.fillRect(0, 0, 256, 256);
-    ctx.strokeStyle = '#F59E0B';
-    ctx.lineWidth = 10;
-    ctx.strokeRect(14, 14, 228, 228);
-    ctx.strokeStyle = '#FEF3C7';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(28, 28, 200, 200);
-    ctx.fillStyle = 'rgba(245,158,11,0.22)';
-    ctx.beginPath();
-    ctx.moveTo(128, 52);
-    ctx.lineTo(200, 128);
-    ctx.lineTo(128, 204);
-    ctx.lineTo(56, 128);
-    ctx.closePath();
-    ctx.fill();
-  } else if (kind === 'tape') {
-    ctx.fillStyle = '#FACC15';
-    ctx.fillRect(0, 0, 256, 64);
-    ctx.fillStyle = '#111827';
-    for (let x = -64; x < 320; x += 48) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x + 22, 0);
-      ctx.lineTo(x + 4, 64);
-      ctx.lineTo(x - 18, 64);
-      ctx.closePath();
-      ctx.fill();
-    }
-  } else {
-    ctx.fillStyle = baseColor;
-    ctx.fillRect(0, 0, 256, 256);
-    for (let x = 0; x < 256; x += 24) {
-      ctx.fillStyle = 'rgba(0,0,0,0.045)';
-      ctx.fillRect(x, 0, 8, 256);
-    }
-    ctx.fillStyle = '#4A3321';
-    ctx.fillRect(0, 224, 256, 32);
-  }
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  return tex;
+interface Theme {
+  floors: SurfaceKind[];
+  floorColors: string[];
+  wall: SurfaceKind;
+  wallColors: string[];
 }
 
-function makeTextSprite(
-  text: string,
-  opts: { bg?: string; fg?: string; border?: string; fontSize?: number; width?: number; height?: number } = {},
-): THREE.Sprite {
-  const canvas = document.createElement('canvas');
-  const cw = opts.width || 256;
-  const ch = opts.height || 64;
-  canvas.width = cw;
-  canvas.height = ch;
-  const ctx = canvas.getContext('2d')!;
+const THEMES: Record<string, Theme> = {
+  'biet-thu-dem-mua': {
+    floors: ['parquet', 'planks', 'parquet', 'concrete', 'tile', 'tile'],
+    floorColors: ['#8a5a34', '#7a5232', '#75482c', '#7d7a74', '#b9ae9a', '#a3aaa6'],
+    wall: 'wall',
+    wallColors: ['#4d6153', '#7c3f3c', '#8b7446', '#7c746a', '#5a6478', '#8c8c78'],
+  },
+  'chuyen-tau-nua-dem': {
+    floors: ['planks', 'parquet', 'planks', 'planks', 'parquet', 'planks'],
+    floorColors: ['#6f5a44', '#87512f', '#6b4128', '#77604a', '#8a5a34', '#6c4a33'],
+    wall: 'wall',
+    wallColors: ['#6a6f63', '#6f2f38', '#2f5148', '#7d6c4d', '#48597a', '#6b5a78'],
+  },
+  'phong-thi-nghiem-khoa-kin': {
+    floors: ['concrete', 'tile', 'tile', 'tile', 'tile', 'planks'],
+    floorColors: ['#8c8a86', '#7f8a96', '#c0c8c9', '#a9c0bd', '#b7bab8', '#8d6c4c'],
+    wall: 'wallLab',
+    wallColors: ['#b9b7ad', '#8f9cab', '#c9d2d3', '#b3cbc8', '#c4c6c2', '#cbbfa8'],
+  },
+  'hau-truong-nha-hat-lon': {
+    floors: ['planks', 'planks', 'concrete', 'parquet', 'parquet', 'concrete'],
+    floorColors: ['#4d3526', '#6b452a', '#6f6b66', '#875835', '#7d4a2b', '#63666c'],
+    wall: 'wall',
+    wallColors: ['#5b2a30', '#6d2a2a', '#6f6a60', '#8a5f70', '#6f3a34', '#4a566b'],
+  },
+};
 
-  if (opts.bg) {
-    ctx.fillStyle = opts.bg;
-    roundRect(ctx, 4, 4, cw - 8, ch - 8, 16);
-    ctx.fill();
-  }
-  if (opts.border) {
-    ctx.strokeStyle = opts.border;
-    ctx.lineWidth = 4;
-    roundRect(ctx, 4, 4, cw - 8, ch - 8, 16);
-    ctx.stroke();
-  }
-
-  ctx.fillStyle = opts.fg || '#FFFDF8';
-  ctx.font = `800 ${opts.fontSize || 28}px "Be Vietnam Pro", system-ui, sans-serif`;
+function makeLabel(text: string, bg: string, fg = '#FFFDF8', worldH = 0.62) {
+  const c = document.createElement('canvas');
+  let ctx = c.getContext('2d')!;
+  const font = '700 34px "Be Vietnam Pro", system-ui, sans-serif';
+  ctx.font = font;
+  c.width = Math.ceil(ctx.measureText(text).width) + 40;
+  c.height = 58;
+  ctx = c.getContext('2d')!;
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.roundRect(1, 1, c.width - 2, c.height - 2, 14);
+  ctx.fill();
+  ctx.font = font;
+  ctx.fillStyle = fg;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, cw / 2, ch / 2 + 1);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.needsUpdate = true;
-  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
-  const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(cw / 42, ch / 42, 1);
-  return sprite;
+  ctx.fillText(text, c.width / 2, c.height / 2 + 2);
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
+  s.scale.set((c.width / c.height) * worldH, worldH, 1);
+  return s;
 }
 
-function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
-}
+const hash = (s: string) => Array.from(s).reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
+const damp = (cur: number, to: number, rate: number, dt: number) => cur + (to - cur) * (1 - Math.exp(-rate * dt));
+const turnTo = (cur: number, to: number, rate: number, dt: number) =>
+  cur + Math.atan2(Math.sin(to - cur), Math.cos(to - cur)) * (1 - Math.exp(-rate * dt));
 
-function buildDetectiveMesh(coatHex: string, hatHex: string, accentHex: string, isPlayer = false): THREE.Group {
-  const g = new THREE.Group();
-  const ring = new THREE.Mesh(
-    new THREE.RingGeometry(isPlayer ? 1.05 : 0.78, isPlayer ? 1.32 : 0.98, 28),
-    new THREE.MeshBasicMaterial({
-      color: isPlayer ? '#F59E0B' : accentHex,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: isPlayer ? 0.95 : 0.55,
-    }),
-  );
-  ring.rotation.x = -Math.PI / 2;
-  ring.position.y = 0.08;
-  g.add(ring);
-
-  const body = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.45, 0.78, 1.65, 16),
-    new THREE.MeshStandardMaterial({ color: coatHex, roughness: 0.62 }),
-  );
-  body.position.y = 0.9;
-  body.castShadow = true;
-  g.add(body);
-
-  const collar = new THREE.Mesh(
-    new THREE.TorusGeometry(0.43, 0.1, 8, 16),
-    new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.38 }),
-  );
-  collar.rotation.x = Math.PI / 2;
-  collar.position.y = 1.7;
-  g.add(collar);
-
-  const head = new THREE.Mesh(
-    new THREE.SphereGeometry(0.5, 18, 14),
-    new THREE.MeshStandardMaterial({ color: '#F3C9A8', roughness: 0.58 }),
-  );
-  head.position.y = 2.15;
-  head.castShadow = true;
-  g.add(head);
-
-  const eyeGeo = new THREE.SphereGeometry(0.065, 8, 8);
-  const eyeMat = new THREE.MeshBasicMaterial({ color: '#0F172A' });
-  const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
-  eyeL.position.set(-0.16, 2.18, 0.44);
-  const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
-  eyeR.position.set(0.16, 2.18, 0.44);
-  g.add(eyeL, eyeR);
-
-  const brim = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.76, 0.76, 0.09, 20),
-    new THREE.MeshStandardMaterial({ color: hatHex, roughness: 0.7 }),
-  );
-  brim.position.y = 2.52;
-  brim.castShadow = true;
-  const crown = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.4, 0.48, 0.46, 16),
-    new THREE.MeshStandardMaterial({ color: hatHex, roughness: 0.7 }),
-  );
-  crown.position.y = 2.76;
-  crown.castShadow = true;
-  const band = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.485, 0.49, 0.1, 16),
-    new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.4 }),
-  );
-  band.position.y = 2.58;
-  g.add(brim, crown, band);
-
-  return g;
-}
-
-/** Subtle disguised search spot (dusty crate/parcel) — NO floating golden key! */
-function buildHiddenSearchMesh(): THREE.Group {
-  const g = new THREE.Group();
-  const parcel = new THREE.Mesh(
-    new THREE.BoxGeometry(1.15, 0.7, 0.95),
-    new THREE.MeshStandardMaterial({ color: '#855E42', roughness: 0.88 }),
-  );
-  parcel.position.y = 0.35;
-  parcel.castShadow = true;
-  const strap = new THREE.Mesh(
-    new THREE.BoxGeometry(1.2, 0.14, 1.0),
-    new THREE.MeshStandardMaterial({ color: '#5C4033', roughness: 0.8 }),
-  );
-  strap.position.y = 0.56;
-  const glint = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.18, 0),
-    new THREE.MeshBasicMaterial({ color: '#FDE68A', transparent: true, opacity: 0.75 }),
-  );
-  glint.position.y = 1.05;
-  g.add(parcel, strap, glint);
-  g.userData.glint = glint;
-  return g;
-}
-
-export function CrimeScene3D({
-  caseData,
-  hotspots,
-  visibleKeySpots,
-  peers,
-  playerPosRef,
-  myAvatarId,
-  myName,
-  eligibleToAccuse,
-  cameraYaw,
-  readOnlyHost = false,
-  onWebGLUnsupported,
-}: CrimeScene3DProps) {
+export function CrimeScene3D(props: CrimeScene3DProps) {
+  const { caseData, playerPosRef, quality, fill = false, readOnlyHost = false } = props;
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const dynamicDataRef = useRef({
-    hotspots,
-    visibleKeySpots,
-    peers,
-    eligibleToAccuse,
-    cameraYaw,
-    myAvatarId,
-    myName,
-  });
-
-  useEffect(() => {
-    dynamicDataRef.current = {
-      hotspots,
-      visibleKeySpots,
-      peers,
-      eligibleToAccuse,
-      cameraYaw,
-      myAvatarId,
-      myName,
-    };
-  }, [hotspots, visibleKeySpots, peers, eligibleToAccuse, cameraYaw, myAvatarId, myName]);
+  const live = useRef(props);
+  live.current = props;
+  const refitRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
-    const mapW = caseData.mapWidth || MAP_WIDTH;
-    const mapH = caseData.mapHeight || MAP_HEIGHT;
-    const to3DX = (x: number) => (x - mapW / 2) * SCALE;
-    const to3DZ = (y: number) => (y - mapH / 2) * SCALE;
-
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer = new THREE.WebGLRenderer({ antialias: quality !== 'high', powerPreference: 'high-performance' });
     } catch {
-      onWebGLUnsupported?.();
+      live.current.onWebGLUnsupported?.();
       return;
     }
 
-    const width = container.clientWidth || 960;
-    const height = Math.round(width * 0.62);
-    renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    container.innerHTML = '';
-    container.appendChild(renderer.domElement);
+    const mapW = caseData.mapWidth || MAP_WIDTH;
+    const mapH = caseData.mapHeight || MAP_HEIGHT;
+    const wx = (x: number) => (x - mapW / 2) * SCALE;
+    const wz = (y: number) => (y - mapH / 2) * SCALE;
+    const theme = THEMES[caseData.slug] || THEMES['biet-thu-dem-mua'];
+    const rooms = caseData.rooms || [];
+    const shadows = quality !== 'low';
+    const size = () => {
+      const w = container.clientWidth || 960;
+      return { w, h: live.current.fill ? Math.max(200, container.clientHeight) : Math.max(300, Math.round(w * 0.62)) };
+    };
+    let { w: vw, h: vh } = size();
+
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality === 'high' ? 1.75 : quality === 'medium' ? 1.5 : 1));
+    renderer.setSize(vw, vh);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = readOnlyHost ? 1.05 : 1.15;
+    renderer.shadowMap.enabled = shadows;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.touchAction = 'pan-y';
+    container.replaceChildren(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#0E1525');
-    scene.fog = new THREE.Fog('#0E1525', readOnlyHost ? 85 : 32, readOnlyHost ? 175 : 68);
+    scene.background = new THREE.Color('#05070b');
+    if (!readOnlyHost) scene.fog = new THREE.Fog('#05070b', 26, 62);
+    const labels = new THREE.Scene(); // drawn after post-processing, so text stays crisp
 
-    const camera = new THREE.PerspectiveCamera(46, width / height, 0.5, 260);
-    camera.position.set(0, 56, 46);
-    camera.lookAt(0, 0, 0);
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envScene = new RoomEnvironment();
+    const env = pmrem.fromScene(envScene, 0.04);
+    scene.environment = env.texture;
+    scene.environmentIntensity = readOnlyHost ? 0.45 : 0.13;
+    envScene.dispose();
+    pmrem.dispose();
 
-    // Lighting: moody noir on student device (with flashlight), bright diorama on host!
-    const hemi = new THREE.HemisphereLight(
-      readOnlyHost ? '#FFF8E7' : '#94A3B8',
-      '#1E293B',
-      readOnlyHost ? 1.2 : 0.42,
-    );
-    scene.add(hemi);
+    const camera = new THREE.PerspectiveCamera(40, vw / vh, 0.5, 220);
+    const fitCamera = () => {
+      camera.aspect = vw / vh;
+      // The teacher map must show all six rooms, so widen the lens on narrower screens
+      camera.fov = readOnlyHost
+        ? THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(21)) * Math.max(1, 1.68 / camera.aspect)))
+        : 40;
+      camera.updateProjectionMatrix();
+    };
+    fitCamera();
 
-    const moon = new THREE.DirectionalLight(readOnlyHost ? '#FFEED4' : '#CBD5E1', readOnlyHost ? 1.15 : 0.42);
-    moon.position.set(32, 58, 34);
-    moon.castShadow = true;
-    moon.shadow.mapSize.width = 1024;
-    moon.shadow.mapSize.height = 1024;
-    moon.shadow.camera.left = -52;
-    moon.shadow.camera.right = 52;
-    moon.shadow.camera.top = 38;
-    moon.shadow.camera.bottom = -38;
-    scene.add(moon);
+    // ---------- Lights ----------
+    scene.add(new THREE.HemisphereLight('#a9bad6', '#2a2018', readOnlyHost ? 0.9 : 0.16));
+    const pool: THREE.PointLight[] = [];
+    let ceiling: THREE.SpotLight | null = null;
+    let torch: THREE.SpotLight | null = null;
+    if (readOnlyHost) {
+      const sun = new THREE.DirectionalLight('#ffe9cd', 2.6);
+      sun.position.set(-26, 52, 30);
+      sun.castShadow = shadows;
+      sun.shadow.mapSize.set(2048, 2048);
+      Object.assign(sun.shadow.camera, { left: -52, right: 52, top: 42, bottom: -42, near: 5, far: 130 });
+      sun.shadow.normalBias = 0.06;
+      scene.add(sun);
+    } else {
+      // Room light: one shadowed lamp above the room the player is in. Walls stop it from spilling.
+      ceiling = new THREE.SpotLight('#ffd9a8', 620, 48, 1.02, 0.5, 1.7);
+      ceiling.position.set(0, 14, 0);
+      ceiling.castShadow = shadows;
+      ceiling.shadow.mapSize.setScalar(quality === 'high' ? 2048 : 1024);
+      ceiling.shadow.camera.near = 4;
+      ceiling.shadow.normalBias = 0.05;
+      ceiling.shadow.radius = 5;
+      scene.add(ceiling, ceiling.target);
 
-    // Player warm flashlight (illuminates current room & nearby corners)
-    const flashlight = new THREE.PointLight('#FFE29A', readOnlyHost ? 0 : 38, 28, 1.4);
-    flashlight.position.set(0, 6.5, 0);
-    if (!readOnlyHost) scene.add(flashlight);
+      torch = new THREE.SpotLight('#fff0cf', 26, 26, 0.5, 0.75, 0.75);
+      torch.castShadow = quality === 'high';
+      torch.shadow.mapSize.setScalar(1024);
+      torch.shadow.camera.near = 0.6;
+      torch.shadow.normalBias = 0.04;
+      scene.add(torch, torch.target);
 
-    // Outer floor slab
-    const outerSlab = new THREE.Mesh(
-      new THREE.BoxGeometry(mapW * SCALE + 2.5, 1.4, mapH * SCALE + 2.5),
-      new THREE.MeshStandardMaterial({ color: '#4B3C2E', roughness: 0.95 }),
-    );
-    outerSlab.position.y = -0.72;
-    outerSlab.receiveShadow = true;
-    scene.add(outerSlab);
+      if (quality !== 'low') {
+        for (let i = 0; i < POOL; i++) {
+          const l = new THREE.PointLight('#ffc27a', 0, 15, 1.7);
+          pool.push(l);
+          scene.add(l);
+        }
+      }
+    }
 
-    const tapeTex = makeProceduralTexture('tape');
-    tapeTex.repeat.set(3, 1);
+    // ---------- Shell ----------
+    const slab = new THREE.Mesh(boxGeo(mapW * SCALE + 3, 1.4, mapH * SCALE + 3), surfaceMaterial('concrete', '#4a4640'));
+    slab.position.y = -0.76;
+    slab.receiveShadow = true;
+    scene.add(slab);
 
-    // Build exact physical walls from shared collision module (guaranteed 1:1 match!)
-    const wallRects = buildMapWallRects(caseData);
-    const wallTex = makeProceduralTexture('wallpaper', '#DDD3BE');
-    wallTex.repeat.set(2, 1);
-    const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.85 });
-    const wallHeight = 3.2;
-
-    for (const w of wallRects) {
-      const wx = to3DX((w.x1 + w.x2) / 2);
-      const wz = to3DZ((w.y1 + w.y2) / 2);
-      const ww = (w.x2 - w.x1) * SCALE;
-      const wd = (w.y2 - w.y1) * SCALE;
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(ww, wallHeight, wd), wallMat);
-      mesh.position.set(wx, wallHeight / 2, wz);
-      mesh.castShadow = true;
+    interface WallMesh { mesh: THREE.Mesh; cx: number; cz: number; alongX: boolean; sink: number }
+    const wallMeshes: WallMesh[] = [];
+    const capMat = plain('#1c1712', 0.8);
+    const casterMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+    const roomIndexNear = (x: number, y: number) => {
+      let best = 0;
+      let bd = Infinity;
+      rooms.forEach((r, i) => {
+        const dx = Math.max(r.x - x, 0, x - r.x - r.w);
+        const dy = Math.max(r.y - y, 0, y - r.y - r.h);
+        if (dx + dy < bd) {
+          bd = dx + dy;
+          best = i;
+        }
+      });
+      return best;
+    };
+    for (const r of buildMapWallRects(caseData)) {
+      const ww = (r.x2 - r.x1) * SCALE;
+      const wd = (r.y2 - r.y1) * SCALE;
+      const alongX = ww > wd;
+      const g = new THREE.BoxGeometry(ww, WALL_H, wd);
+      const uv = g.attributes.uv as THREE.BufferAttribute;
+      const faceLen = [wd, wd, 1, 1, ww, ww];
+      for (let i = 0; i < uv.count; i++) uv.setX(i, (uv.getX(i) * faceLen[Math.floor(i / 4)]) / WALL_H);
+      const mx = (r.x1 + r.x2) / 2;
+      const my = (r.y1 + r.y2) / 2;
+      const face = surfaceMaterial(theme.wall, theme.wallColors[roomIndexNear(mx, my) % 6]);
+      const mesh = new THREE.Mesh(g, [face, face, capMat, capMat, face, face]);
+      mesh.position.set(wx(mx), WALL_H / 2, wz(my));
       mesh.receiveShadow = true;
       scene.add(mesh);
+      if (shadows) {
+        // Lowering a wall for the camera must not let light through, so shadows use a fixed twin
+        const caster = new THREE.Mesh(g, casterMat);
+        caster.position.copy(mesh.position);
+        caster.castShadow = true;
+        scene.add(caster);
+      }
+      wallMeshes.push({ mesh, cx: wx(mx), cz: wz(my), alongX, sink: 0 });
     }
 
-    // Room floors, fog-of-war shrouds, labels & rich props
-    const roomShrouds = new Map<string, THREE.MeshBasicMaterial>();
+    // Walkable strips under the archways
+    const strip = surfaceMaterial('planks', '#5a3d27');
+    for (const a of rooms) {
+      for (const b of rooms) {
+        const gx = b.x - (a.x + a.w);
+        const gy = b.y - (a.y + a.h);
+        if (a.y === b.y && gx > 0 && gx < 120) {
+          const m = new THREE.Mesh(boxGeo(gx * SCALE + 0.02, 0.12, 5.8), strip);
+          m.position.set(wx(a.x + a.w + gx / 2), 0.02, wz(a.y + a.h / 2));
+          m.receiveShadow = true;
+          scene.add(m);
+        }
+        if (a.x === b.x && gy > 0 && gy < 120) {
+          const m = new THREE.Mesh(boxGeo(5.8, 0.12, gy * SCALE + 0.02), strip);
+          m.position.set(wx(a.x + a.w / 2), 0.02, wz(a.y + a.h + gy / 2));
+          m.receiveShadow = true;
+          scene.add(m);
+        }
+      }
+    }
 
-    for (let rIdx = 0; rIdx < (caseData.rooms || []).length; rIdx++) {
-      const room = caseData.rooms![rIdx];
-      const rx = to3DX(room.x + room.w / 2);
-      const rz = to3DZ(room.y + room.h / 2);
+    // ---------- Rooms ----------
+    const ticks: Array<(t: number) => void> = [];
+    const lampSpots: Array<{ roomId: string; pos: THREE.Vector3; color: string; power: number }> = [];
+
+    // Soft contact shadows ground furniture and people at every quality level
+    const blobTex = (() => {
+      const c = document.createElement('canvas');
+      c.width = c.height = 128;
+      const ctx = c.getContext('2d')!;
+      ctx.filter = 'blur(11px)';
+      ctx.fillStyle = '#000';
+      ctx.fillRect(26, 26, 76, 76);
+      return new THREE.CanvasTexture(c);
+    })();
+    const blobMat = new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, opacity: 0.62, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1 });
+    const blob = (w: number, d: number) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.68, d * 1.68), blobMat);
+      m.rotation.x = -Math.PI / 2;
+      return m;
+    };
+
+    const placeProp = (p: PropDef, room: MapRoomDef, i: number) => {
+      const pw = p.w * SCALE;
+      const pd = p.h * SCALE;
+      const px = p.x + p.w / 2;
+      const py = p.y + p.h / 2;
+      const flat = p.kind === 'rug' || p.kind === 'tape' || p.kind === 'body_outline' || p.kind === 'stage' || p.kind === 'bed';
+      const sideways = !flat && pd > pw * 1.15;
+      // Fronts face the middle of the room
+      let rot = 0;
+      if (sideways) rot = px < room.x + room.w / 2 ? Math.PI / 2 : -Math.PI / 2;
+      else if (!flat && py > room.y + room.h * 0.62) rot = Math.PI;
+      const built: BuiltProp = sideways ? buildProp(p, pd, pw, hash(room.id) + i, WALL_H) : buildProp(p, pw, pd, hash(room.id) + i, WALL_H);
+      built.group.rotation.y = rot;
+      built.group.position.set(wx(px), 0.08, wz(py));
+      if (p.kind === 'window' || p.kind === 'painting') {
+        const top = py < room.y + room.h / 2;
+        built.group.position.z = wz(top ? room.y : room.y + room.h) + (top ? 0.4 : -0.4);
+      }
+      built.group.updateMatrixWorld(true);
+      scene.add(built.group);
+      if (SOLID_PROP_KINDS.has(p.kind)) {
+        const b = blob(pw + 0.25, pd + 0.25);
+        b.position.set(wx(px), 0.155, wz(py));
+        scene.add(b);
+      }
+      if (built.tick) ticks.push(built.tick);
+      if (built.light) {
+        const v = built.group.localToWorld(new THREE.Vector3(built.light.x, built.light.y, built.light.z));
+        lampSpots.push({ roomId: room.id, pos: v, color: built.light.color, power: built.light.power });
+      }
+    };
+
+    const roomLabels: Array<{ id: string; s: THREE.Sprite }> = [];
+    rooms.forEach((room, i) => {
       const rw = room.w * SCALE;
       const rd = room.h * SCALE;
-
-      const floorTex = makeProceduralTexture(rIdx === 3 || rIdx === 5 ? 'tile' : 'wood', room.floorColor);
-      floorTex.repeat.set(2.5, 2.5);
-      const floor = new THREE.Mesh(
-        new THREE.BoxGeometry(rw, 0.14, rd),
-        new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.82 }),
-      );
-      floor.position.set(rx, 0.02, rz);
+      const kind = theme.floors[i % 6];
+      const floor = new THREE.Mesh(boxGeo(rw, 0.16, rd, kind === 'tile' ? 6.5 : 5.4), surfaceMaterial(kind, theme.floorColors[i % 6]));
+      floor.position.set(wx(room.x + room.w / 2), 0, wz(room.y + room.h / 2));
       floor.receiveShadow = true;
       scene.add(floor);
+      (room.props || []).forEach((p, k) => placeProp(p, room, k));
 
-      // Room darkness shroud for Fog-of-War (student only)
-      if (!readOnlyHost) {
-        const shroudMat = new THREE.MeshBasicMaterial({
-          color: '#0B1120',
-          transparent: true,
-          opacity: 0.84,
-          depthWrite: false,
-        });
-        const shroud = new THREE.Mesh(new THREE.PlaneGeometry(rw + 0.6, rd + 0.6), shroudMat);
-        shroud.rotation.x = -Math.PI / 2;
-        shroud.position.set(rx, 4.4, rz);
-        scene.add(shroud);
-        roomShrouds.set(room.id, shroudMat);
-      }
-
-      // Room label plaque
-      const roomLabel = makeTextSprite(room.name, {
-        bg: room.isCrimeScene ? 'rgba(185,28,28,0.92)' : 'rgba(27,42,74,0.88)',
-        fg: '#FFFDF8',
-        border: room.isCrimeScene ? '#F59E0B' : '#94A3B8',
-        fontSize: 22,
-        width: 360,
-        height: 52,
-      });
-      roomLabel.position.set(rx, 4.85, rz - rd / 2 + 1.8);
-      scene.add(roomLabel);
-
-      if (room.isCrimeScene) {
-        const spot = new THREE.PointLight('#F59E0B', 26, 26, 1.5);
-        spot.position.set(rx, 7.2, rz);
-        scene.add(spot);
-      }
-
-      // Rich 3D furniture & props
-      for (const prop of room.props || []) {
-        const px = to3DX(prop.x + prop.w / 2);
-        const pz = to3DZ(prop.y + prop.h / 2);
-        const pw = prop.w * SCALE;
-        const pd = prop.h * SCALE;
-
-        if (prop.kind === 'rug') {
-          const rug = new THREE.Mesh(
-            new THREE.PlaneGeometry(pw, pd),
-            new THREE.MeshStandardMaterial({ map: makeProceduralTexture('rug'), roughness: 0.95 }),
-          );
-          rug.rotation.x = -Math.PI / 2;
-          rug.position.set(px, 0.11, pz);
-          rug.receiveShadow = true;
-          scene.add(rug);
-        } else if (prop.kind === 'tape') {
-          const postMat = new THREE.MeshStandardMaterial({ color: '#111827', metalness: 0.55 });
-          const railMat = new THREE.MeshBasicMaterial({ map: tapeTex });
-          const corners: Array<[number, number]> = [
-            [px - pw / 2, pz - pd / 2],
-            [px + pw / 2, pz - pd / 2],
-            [px + pw / 2, pz + pd / 2],
-            [px - pw / 2, pz + pd / 2],
-          ];
-          corners.forEach(([cx, cz], i) => {
-            const post = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.18, 1.55, 10), postMat);
-            post.position.set(cx, 0.78, cz);
-            scene.add(post);
-            const [nx, nz] = corners[(i + 1) % 4];
-            const rail = new THREE.Mesh(new THREE.BoxGeometry(Math.hypot(nx - cx, nz - cz), 0.2, 0.08), railMat);
-            rail.position.set((cx + nx) / 2, 1.25, (cz + nz) / 2);
-            rail.rotation.y = -Math.atan2(nz - cz, nx - cx);
-            scene.add(rail);
-          });
-        } else if (prop.kind === 'body_outline') {
-          const cMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF' });
-          const headRing = new THREE.Mesh(new THREE.RingGeometry(0.36, 0.5, 22), cMat);
-          headRing.rotation.x = -Math.PI / 2;
-          headRing.position.set(px, 0.14, pz - 1.0);
-          const torso = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.04, 1.4), cMat);
-          torso.position.set(px, 0.14, pz - 0.1);
-          const arms = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.04, 0.2), cMat);
-          arms.position.set(px, 0.14, pz - 0.35);
-          const legL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.04, 1.25), cMat);
-          legL.position.set(px - 0.38, 0.14, pz + 1.1);
-          legL.rotation.y = 0.28;
-          const legR = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.04, 1.25), cMat);
-          legR.position.set(px + 0.38, 0.14, pz + 1.1);
-          legR.rotation.y = -0.28;
-          scene.add(headRing, torso, arms, legL, legR);
-        } else if (prop.kind === 'desk' || prop.kind === 'table' || prop.kind === 'lab_bench') {
-          const top = new THREE.Mesh(
-            new THREE.BoxGeometry(pw, 0.26, pd),
-            new THREE.MeshStandardMaterial({
-              color: prop.kind === 'lab_bench' ? '#CBD5E1' : '#7C4A22',
-              roughness: 0.6,
-            }),
-          );
-          top.position.set(px, 1.38, pz);
-          top.castShadow = true;
-          top.receiveShadow = true;
-          scene.add(top);
-          const legMat = new THREE.MeshStandardMaterial({ color: '#3F2410' });
-          for (const sx of [-1, 1]) {
-            for (const sz of [-1, 1]) {
-              const leg = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.34, 0.22), legMat);
-              leg.position.set(px + sx * (pw / 2 - 0.26), 0.67, pz + sz * (pd / 2 - 0.26));
-              scene.add(leg);
-            }
-          }
-          const deco = new THREE.Mesh(
-            new THREE.ConeGeometry(0.32, 0.56, 10),
-            new THREE.MeshStandardMaterial({
-              color: prop.kind === 'lab_bench' ? '#2DD4BF' : '#FBBF24',
-              emissive: prop.kind === 'lab_bench' ? '#0F766E' : '#B45309',
-              emissiveIntensity: 0.65,
-            }),
-          );
-          deco.position.set(px + pw * 0.25, 1.78, pz);
-          scene.add(deco);
-        } else if (prop.kind === 'shelf') {
-          const shelf = new THREE.Mesh(
-            new THREE.BoxGeometry(pw, 3.1, pd),
-            new THREE.MeshStandardMaterial({ color: '#4E311B', roughness: 0.8 }),
-          );
-          shelf.position.set(px, 1.55, pz);
-          shelf.castShadow = true;
-          scene.add(shelf);
-          const bookColors = ['#B91C1C', '#1D4ED8', '#047857', '#D97706'];
-          for (let b = 0; b < 3; b++) {
-            const stripe = new THREE.Mesh(
-              new THREE.BoxGeometry(pw + 0.08, 0.4, pd * 0.84),
-              new THREE.MeshStandardMaterial({ color: bookColors[b % bookColors.length] }),
-            );
-            stripe.position.set(px, 0.72 + b * 0.86, pz);
-            scene.add(stripe);
-          }
-        } else if (prop.kind === 'plant') {
-          const pot = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.55, 0.4, 0.75, 12),
-            new THREE.MeshStandardMaterial({ color: '#9A3412', roughness: 0.85 }),
-          );
-          pot.position.set(px, 0.4, pz);
-          const leaves = new THREE.Mesh(
-            new THREE.DodecahedronGeometry(0.85, 0),
-            new THREE.MeshStandardMaterial({ color: '#15803D', roughness: 0.75 }),
-          );
-          leaves.position.set(px, 1.38, pz);
-          leaves.castShadow = true;
-          scene.add(pot, leaves);
-        } else if (prop.kind === 'lamp') {
-          const pole = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.08, 0.28, 2.3, 10),
-            new THREE.MeshStandardMaterial({ color: '#1E293B', metalness: 0.6 }),
-          );
-          pole.position.set(px, 1.15, pz);
-          const shade = new THREE.Mesh(
-            new THREE.ConeGeometry(0.62, 0.6, 12),
-            new THREE.MeshStandardMaterial({ color: '#FEF3C7', emissive: '#F59E0B', emissiveIntensity: 0.9 }),
-          );
-          shade.position.set(px, 2.55, pz);
-          scene.add(pole, shade);
-        } else if (prop.kind === 'clock') {
-          const body = new THREE.Mesh(
-            new THREE.BoxGeometry(pw, 3.3, pd),
-            new THREE.MeshStandardMaterial({ color: '#451A03', roughness: 0.7 }),
-          );
-          body.position.set(px, 1.65, pz);
-          const face = new THREE.Mesh(
-            new THREE.CircleGeometry(0.48, 16),
-            new THREE.MeshBasicMaterial({ color: '#FFFDF8' }),
-          );
-          face.position.set(px, 2.45, pz + pd / 2 + 0.04);
-          scene.add(body, face);
-        } else if (prop.kind === 'painting') {
-          const frame = new THREE.Mesh(
-            new THREE.BoxGeometry(pw, 1.4, 0.2),
-            new THREE.MeshStandardMaterial({ color: '#B45309', metalness: 0.55 }),
-          );
-          frame.position.set(px, 2.1, pz + 0.22);
-          const art = new THREE.Mesh(
-            new THREE.PlaneGeometry(pw - 0.35, 1.05),
-            new THREE.MeshBasicMaterial({ color: '#1E3A8A' }),
-          );
-          art.position.set(px, 2.1, pz + 0.35);
-          scene.add(frame, art);
-        } else if (prop.kind === 'window') {
-          const pane = new THREE.Mesh(
-            new THREE.BoxGeometry(pw, 1.6, 0.25),
-            new THREE.MeshBasicMaterial({ color: '#93C5FD', transparent: true, opacity: 0.8 }),
-          );
-          pane.position.set(px, 1.85, pz);
-          scene.add(pane);
-        } else if (prop.kind === 'stage') {
-          const stage = new THREE.Mesh(
-            new THREE.BoxGeometry(pw, 0.9, pd),
-            new THREE.MeshStandardMaterial({ color: '#7F1D1D', roughness: 0.75 }),
-          );
-          stage.position.set(px, 0.45, pz);
-          stage.receiveShadow = true;
-          scene.add(stage);
-        } else if (prop.kind === 'curtain') {
-          const curtain = new THREE.Mesh(
-            new THREE.BoxGeometry(pw, 3.6, pd),
-            new THREE.MeshStandardMaterial({ color: '#991B1B', roughness: 0.9 }),
-          );
-          curtain.position.set(px, 1.8, pz);
-          curtain.castShadow = true;
-          scene.add(curtain);
-        } else if (prop.kind === 'sofa' || prop.kind === 'bed' || prop.kind === 'seat') {
-          const base = new THREE.Mesh(
-            new THREE.BoxGeometry(pw, 1.0, pd),
-            new THREE.MeshStandardMaterial({ color: prop.kind === 'bed' ? '#E2E8F0' : '#334155', roughness: 0.8 }),
-          );
-          base.position.set(px, 0.5, pz);
-          base.castShadow = true;
-          scene.add(base);
-        } else {
-          const crate = new THREE.Mesh(
-            new THREE.BoxGeometry(pw, 1.45, pd),
-            new THREE.MeshStandardMaterial({ color: '#785A3D', roughness: 0.85 }),
-          );
-          crate.position.set(px, 0.72, pz);
-          crate.castShadow = true;
-          scene.add(crate);
-        }
-      }
-    }
-
-    // Accusation Desk Beacon
-    const deskBeamMat = new THREE.MeshBasicMaterial({ color: '#B91C1C', transparent: true, opacity: 0.28 });
-    if (caseData.accusationDesk) {
-      const dg = new THREE.Group();
-      dg.position.set(to3DX(caseData.accusationDesk.x), 0.1, to3DZ(caseData.accusationDesk.y));
-      const ped = new THREE.Mesh(
-        new THREE.CylinderGeometry(1.4, 1.75, 0.5, 24),
-        new THREE.MeshStandardMaterial({ color: '#B91C1C', emissive: '#7F1D1D', emissiveIntensity: 0.45 }),
-      );
-      ped.position.y = 0.25;
-      const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 2.1, 7.2, 24, 1, true), deskBeamMat);
-      beam.position.y = 3.6;
-      const badge = makeTextSprite('⚖ BÀN KẾT LUẬN', {
-        bg: 'rgba(185,28,28,0.92)',
-        fg: '#FFFDF8',
-        border: '#F59E0B',
-        fontSize: 22,
-        width: 280,
-        height: 48,
-      });
-      badge.position.y = 4.6;
-      dg.add(ped, beam, badge);
-      scene.add(dg);
-    }
-
-    // Suspect NPCs (hidden when outside current room on student screens!)
-    const npcEntries: Array<{ roomId?: string; mesh: THREE.Group }> = [];
-    for (const s of caseData.suspects) {
-      if (!s.mapPos) continue;
-      const npc = buildDetectiveMesh(s.color || '#1B2A4A', '#1F2937', '#FEF3C7', false);
-      npc.position.set(to3DX(s.mapPos.x), 0.08, to3DZ(s.mapPos.y));
-      const tag = makeTextSprite(s.name.split(' ').slice(-2).join(' '), {
-        bg: 'rgba(27,42,74,0.88)',
-        fg: '#FEF3C7',
-        fontSize: 22,
-        width: 220,
-        height: 44,
-      });
-      tag.position.y = 3.85;
-      npc.add(tag);
-      scene.add(npc);
-      npcEntries.push({ roomId: s.mapPos.roomId, mesh: npc });
-    }
-
-    // Player Mesh
-    const myAv = DETECTIVE_AVATARS.find((a) => a.id === myAvatarId) || DETECTIVE_AVATARS[0];
-    const playerMesh = buildDetectiveMesh(myAv.coatColor, myAv.hatColor, myAv.accentColor, true);
-    const playerTag = makeTextSprite(myName || 'Bạn', {
-      bg: '#F59E0B',
-      fg: '#1B2A4A',
-      border: '#1B2A4A',
-      fontSize: 24,
-      width: 220,
-      height: 46,
+      const l = makeLabel(room.name, room.isCrimeScene ? 'rgba(150,27,27,.92)' : 'rgba(16,22,34,.82)', '#FFFDF8', readOnlyHost ? 1.5 : 0.7);
+      l.position.set(wx(room.x + room.w / 2), WALL_H + 0.6, wz(room.y) + 0.4);
+      labels.add(l);
+      roomLabels.push({ id: room.id, s: l });
     });
-    playerTag.position.y = 4.1;
-    playerMesh.add(playerTag);
-    if (!readOnlyHost) {
-      playerMesh.position.set(to3DX(playerPosRef.current.x), 0.08, to3DZ(playerPosRef.current.y));
-      scene.add(playerMesh);
+
+    /** Floor or furniture height at a map position */
+    const surfaceAt = (x: number, y: number) => {
+      let h = 0.08;
+      for (const r of rooms) {
+        for (const p of r.props || []) {
+          const top = TOP_HEIGHT[p.kind];
+          if (top && x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h) h = Math.max(h, top + 0.08);
+          else if (p.kind === 'rug' && x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h) h = Math.max(h, 0.14);
+        }
+      }
+      return h;
+    };
+    const stages = rooms.flatMap((r) => (r.props || []).filter((p) => p.kind === 'stage'));
+    const groundAt = (x: number, y: number) =>
+      stages.some((p) => x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h) ? STAGE_HEIGHT + 0.08 : 0.08;
+
+    // ---------- Accusation desk marker ----------
+    const deskGlow = new THREE.MeshBasicMaterial({ color: '#ff5a3c', transparent: true, opacity: 0.2, side: THREE.DoubleSide, depthWrite: false });
+    let deskLabel: THREE.Sprite | null = null;
+    if (caseData.accusationDesk) {
+      const { x, y } = caseData.accusationDesk;
+      const ring = new THREE.Mesh(new THREE.RingGeometry(3.4, 3.62, 64), deskGlow);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(wx(x), 0.17, wz(y) + 0.6);
+      scene.add(ring);
+      const gavel = new THREE.Group();
+      const wood = surfaceMaterial('wood', '#6b3a1d');
+      const head = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.46, 20), wood);
+      head.rotation.z = Math.PI / 2;
+      head.position.y = 0.17;
+      const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.85, 12), wood);
+      stick.rotation.x = Math.PI / 2;
+      stick.position.set(0, 0.17, 0.45);
+      const block = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 0.08, 24), wood);
+      block.position.set(0.7, 0.04, 0);
+      [head, stick, block].forEach((m) => (m.castShadow = true));
+      gavel.add(head, stick, block);
+      gavel.position.set(wx(x) - 0.9, surfaceAt(x, y), wz(y));
+      gavel.rotation.y = 0.5;
+      scene.add(gavel);
+      deskLabel = makeLabel('⚖ Bàn kết luận', 'rgba(150,27,27,.92)', '#FFFDF8', readOnlyHost ? 1.2 : 0.6);
+      deskLabel.position.set(wx(x), 3.1, wz(y));
+      labels.add(deskLabel);
     }
 
-    const peerMeshes = new Map<string, { group: THREE.Group; tx: number; tz: number; rawX: number; rawY: number }>();
-    const hotspotMeshes = new Map<string, { group: THREE.Group; core: THREE.Mesh; statusKey: string; roomId: string }>();
-    const searchMeshes = new Map<string, { group: THREE.Group; roomId: string; x: number; y: number }>();
-
-    const camLookTarget = new THREE.Vector3(0, 0, 0);
-    const prevPlayerPos = { x: playerPosRef.current.x, y: playerPosRef.current.y };
-
-    const handleResize = () => {
-      if (!container) return;
-      const w = container.clientWidth || 960;
-      const h = Math.round(w * 0.62);
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+    // ---------- People ----------
+    const SKIN = ['#e0ac86', '#d59d76', '#c98f68', '#e6b896'];
+    const HAIR = ['#1b1410', '#2a1c14', '#3a2a20', '#0f0d0d', '#6d6a68'];
+    interface Actor { rig: CharacterRig; tag: THREE.Sprite; tagY: number }
+    const addActor = (rig: CharacterRig, tag: THREE.Sprite, tagY = 3.5): Actor => {
+      const shade = blob(1.0, 0.85);
+      shade.position.y = 0.085;
+      rig.group.add(shade);
+      scene.add(rig.group);
+      labels.add(tag);
+      return { rig, tag, tagY };
     };
-    window.addEventListener('resize', handleResize);
+    const showActor = (a: Actor, on: boolean) => {
+      a.rig.group.visible = on;
+      a.tag.visible = on;
+      a.tag.position.copy(a.rig.group.position);
+      a.tag.position.y += a.tagY;
+      const base = (a.tag.userData.scale ??= a.tag.scale.clone()) as THREE.Vector3;
+      a.tag.scale.copy(base).multiplyScalar(live.current.closeUp ? 0.55 : 1);
+    };
+    const dropObject = (o: THREE.Object3D) => {
+      o.removeFromParent();
+      o.traverse((c) => {
+        if (c instanceof THREE.Mesh) c.geometry.dispose();
+        if (c instanceof THREE.Sprite) {
+          c.material.map?.dispose();
+          c.material.dispose();
+        }
+      });
+    };
 
-    let rafId = 0;
-    const clock = new THREE.Clock();
+    const npcs = caseData.suspects.filter((s) => s.mapPos).map((s) => {
+      const h = hash(s.id);
+      const rig = buildCharacter({
+        coat: s.color || '#1B2A4A',
+        accent: '#d8c08a',
+        hair: /^(bác|cụ)/i.test(s.name) ? '#8b8885' : HAIR[h % HAIR.length],
+        skin: SKIN[h % SKIN.length],
+        feminine: /^(bà|chị|cô)\b/i.test(s.name) || /^(bà|chị|cô) /i.test(s.name),
+      });
+      rig.group.position.set(wx(s.mapPos!.x), groundAt(s.mapPos!.x, s.mapPos!.y), wz(s.mapPos!.y));
+      const tag = makeLabel(s.name, 'rgba(16,22,34,.82)', '#FDE9B8', readOnlyHost ? 1.05 : 0.55);
+      return { ...addActor(rig, tag), roomId: s.mapPos!.roomId, x: s.mapPos!.x, y: s.mapPos!.y };
+    });
 
-    const animate = () => {
-      const t = clock.getElapsedTime();
+    const avatarLook = (id: string, fallback: number) => {
+      const a = DETECTIVE_AVATARS.find((v) => v.id === id) || DETECTIVE_AVATARS[fallback];
+      return { coat: a.coatColor, hat: a.hatColor, accent: a.accentColor, feminine: a.id === 'crimson' };
+    };
+    let me: Actor | null = null;
+    const ringMat = new THREE.MeshBasicMaterial({ color: '#ffc163', transparent: true, opacity: 0.5, depthWrite: false });
+    if (!readOnlyHost) {
+      const rig = buildCharacter(avatarLook(live.current.myAvatarId, 0));
+      const torchBody = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.04, 0.32, 12), plain('#1d2023', 0.3, 0.8));
+      torchBody.rotation.x = Math.PI / 2;
+      torchBody.position.set(0.46, 1.42, 0.38);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.72, 0.8, 40), ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.09;
+      rig.group.add(ring, torchBody);
+      me = addActor(rig, makeLabel(live.current.myName || 'Bạn', '#F59E0B', '#1B2A4A', 0.58), 3.65);
+      me.rig.group.position.set(wx(playerPosRef.current.x), 0.08, wz(playerPosRef.current.y));
+      me.rig.group.rotation.y = Math.PI;
+    }
+
+    const peerMap = new Map<string, Actor>();
+    const evidence = new Map<string, { g: THREE.Group; key: string; tag: THREE.Sprite | null; h: number }>();
+    const chests = new Map<string, { g: THREE.Group; glint: THREE.Mesh }>();
+    const glintMat = new THREE.MeshBasicMaterial({ color: '#ffe6a3', transparent: true, opacity: 0.9, toneMapped: false });
+    const glintGeo = new THREE.OctahedronGeometry(0.09, 0);
+
+    // ---------- Post-processing ----------
+    let composer: EffectComposer | null = null;
+    if (quality === 'high') {
+      const rt = new THREE.WebGLRenderTarget(vw, vh, { type: THREE.HalfFloatType, samples: 4 });
+      composer = new EffectComposer(renderer, rt);
+      composer.addPass(new RenderPass(scene, camera));
+      composer.addPass(new UnrealBloomPass(new THREE.Vector2(vw / 2, vh / 2), 0.22, 0.5, 1.7));
+      composer.addPass(new OutputPass());
+      composer.setPixelRatio(renderer.getPixelRatio());
+      composer.setSize(vw, vh);
+    }
+
+    // ---------- Input: drag to orbit ----------
+    let dragX: number | null = null;
+    const el = renderer.domElement;
+    const onDown = (e: PointerEvent) => {
+      if (readOnlyHost) return;
+      dragX = e.clientX;
+      el.setPointerCapture(e.pointerId);
+    };
+    const onDrag = (e: PointerEvent) => {
+      if (dragX === null) return;
+      live.current.onYawDrag?.((dragX - e.clientX) * 0.007);
+      dragX = e.clientX;
+    };
+    const onUp = () => (dragX = null);
+    el.addEventListener('pointerdown', onDown);
+    el.addEventListener('pointermove', onDrag);
+    el.addEventListener('pointerup', onUp);
+    el.addEventListener('pointercancel', onUp);
+
+    const refit = () => {
+      const s = size();
+      if (s.w === vw && s.h === vh) return;
+      vw = s.w;
+      vh = s.h;
+      fitCamera();
+      renderer.setSize(vw, vh);
+      composer?.setSize(vw, vh);
+    };
+    refitRef.current = refit;
+    const observer = new ResizeObserver(refit);
+    observer.observe(container);
+
+    // ---------- Loop ----------
+    const camPos = new THREE.Vector3();
+    const look = new THREE.Vector3();
+    const wantPos = new THREE.Vector3();
+    const wantLook = new THREE.Vector3();
+    const torchAim = new THREE.Vector3();
+    let first = true;
+    let litRoom: string | null = null;
+    let prev = { ...playerPosRef.current };
+    let slowFor = 0;
+    let warm = 0;
+    let last = performance.now();
+    let clock = 0;
+    let raf = 0;
+
+    const frame = (nowMs: number) => {
+      raf = requestAnimationFrame(frame);
+      const real = Math.max(0, (nowMs - last) / 1000);
+      last = nowMs;
+      const dt = Math.min(0.05, real);
+      clock += dt;
+      const d = live.current;
       const now = Date.now();
-      const d = dynamicDataRef.current;
+      const p = playerPosRef.current;
+      const room = readOnlyHost ? null : getRoomAtPosition(caseData, p.x, p.y);
 
-      const curRoomId = readOnlyHost
-        ? null
-        : getRoomAtPosition(caseData, playerPosRef.current.x, playerPosRef.current.y);
-
-      // Update Fog-of-War shrouds smoothly!
-      if (!readOnlyHost) {
-        for (const [rId, mat] of roomShrouds.entries()) {
-          const targetOpacity = rId === curRoomId ? 0 : 0.84;
-          mat.opacity += (targetOpacity - mat.opacity) * 0.14;
-        }
-        for (const entry of npcEntries) {
-          entry.mesh.visible = !entry.roomId || entry.roomId === curRoomId;
+      // Step down if the device cannot keep up (ignore start-up and background-tab stalls)
+      warm += real < 0.5 ? real : 0;
+      if (warm > 3 && real < 0.5) {
+        slowFor = real > 1 / 24 ? slowFor + real : Math.max(0, slowFor - real * 2);
+        if (slowFor > 3) {
+          slowFor = -1e9;
+          d.onTooSlow?.();
         }
       }
 
-      deskBeamMat.opacity = d.eligibleToAccuse ? 0.36 + 0.15 * Math.sin(t * 5) : 0.12;
+      for (const tick of ticks) tick(clock);
 
-      // Update player & flashlight
-      if (!readOnlyHost) {
-        const px = playerPosRef.current.x;
-        const py = playerPosRef.current.y;
-        const dx = px - prevPlayerPos.x;
-        const dy = py - prevPlayerPos.y;
-        const moving = Math.hypot(dx, dy) > 0.2;
-        playerMesh.position.x = to3DX(px);
-        playerMesh.position.z = to3DZ(py);
-        playerMesh.position.y = moving ? 0.08 + Math.abs(Math.sin(t * 14)) * 0.25 : 0.08;
-        if (moving) playerMesh.rotation.y = Math.atan2(dx, dy);
-        flashlight.position.set(playerMesh.position.x, 6.8, playerMesh.position.z);
-        prevPlayerPos.x = px;
-        prevPlayerPos.y = py;
+      // Player
+      let facing = 0;
+      if (me) {
+        const g = me.rig.group;
+        const dx = p.x - prev.x;
+        const dy = p.y - prev.y;
+        const speed = dt > 0 ? Math.hypot(dx, dy) / dt : 0;
+        prev = { ...p };
+        g.position.x = wx(p.x);
+        g.position.z = wz(p.y);
+        g.position.y = damp(g.position.y, groundAt(p.x, p.y), 14, dt);
+        if (speed > 25) g.rotation.y = turnTo(g.rotation.y, Math.atan2(dx, dy), 14, dt);
+        me.rig.update(dt, Math.min(1, speed / 220));
+        facing = g.rotation.y;
+        showActor(me, true);
+        me.tag.visible = !d.closeUp;
       }
 
-      // Sync peers (hide peers in other dark rooms on student screen!)
-      const activePeerIds = new Set(d.peers.map((p) => p.id));
-      for (const [id, item] of peerMeshes.entries()) {
-        if (!activePeerIds.has(id)) {
-          scene.remove(item.group);
-          peerMeshes.delete(id);
-        }
-      }
-      for (const p of d.peers) {
-        let item = peerMeshes.get(p.id);
-        if (!item) {
-          const av = DETECTIVE_AVATARS.find((a) => a.id === p.avatarId) || DETECTIVE_AVATARS[1];
-          const grp = buildDetectiveMesh(av.coatColor, av.hatColor, av.accentColor, false);
-          const tag = makeTextSprite(p.displayName.slice(0, 12), {
-            bg: 'rgba(15,23,42,0.85)',
-            fg: '#FFFDF8',
-            fontSize: 21,
-            width: 220,
-            height: 42,
+      // Room lighting follows the player
+      if (ceiling && torch && room) {
+        const r = rooms.find((q) => q.id === room)!;
+        const tx = wx(r.x + r.w / 2);
+        const tz = wz(r.y + r.h / 2);
+        if (litRoom !== room) {
+          litRoom = room;
+          ceiling.position.set(tx - 6.5, 14, tz - 5);
+          ceiling.target.position.set(tx, 0, tz);
+          ceiling.color.set(theme.wall === 'wallLab' ? '#dcebf5' : '#ffd6a2');
+          ceiling.intensity = first ? 620 : 60; // eases up like eyes adjusting
+          const spots = lampSpots.filter((s) => s.roomId === room);
+          pool.forEach((l, i) => {
+            const s = spots[i];
+            l.intensity = s ? s.power : 0;
+            if (s) {
+              l.position.copy(s.pos);
+              l.color.set(s.color);
+            }
           });
-          tag.position.y = 3.8;
-          grp.add(tag);
-          grp.position.set(to3DX(p.x), 0.08, to3DZ(p.y));
-          scene.add(grp);
-          item = { group: grp, tx: to3DX(p.x), tz: to3DZ(p.y), rawX: p.x, rawY: p.y };
-          peerMeshes.set(p.id, item);
+          roomLabels.forEach((l) => (l.s.visible = l.id === room));
         }
-        item.tx = to3DX(p.x);
-        item.tz = to3DZ(p.y);
-        item.rawX = p.x;
-        item.rawY = p.y;
-        const mx = item.tx - item.group.position.x;
-        const mz = item.tz - item.group.position.z;
-        if (Math.hypot(mx, mz) > 0.04) item.group.rotation.y = Math.atan2(mx, mz);
-        item.group.position.x += mx * 0.22;
-        item.group.position.z += mz * 0.22;
-        if (!readOnlyHost) {
-          item.group.visible = getRoomAtPosition(caseData, p.x, p.y) === curRoomId;
-        }
+        ceiling.intensity = damp(ceiling.intensity, 620, 4, dt);
+        const g = me!.rig.group.position;
+        const fx = Math.sin(facing);
+        const fz = Math.cos(facing);
+        torch.position.set(g.x + fx * 0.7 + fz * 0.4, g.y + 1.6, g.z + fz * 0.7 - fx * 0.4);
+        torchAim.set(g.x + fx * 9, 0.5, g.z + fz * 9);
+        torch.target.position.copy(torchAim);
       }
 
-      // Sync evidence hotspots (only visible inside current room on student screens!)
-      const activeHsIds = new Set(d.hotspots.map((h) => h.hotspotId));
-      for (const [id, item] of hotspotMeshes.entries()) {
-        if (!activeHsIds.has(id)) {
-          scene.remove(item.group);
-          hotspotMeshes.delete(id);
-        }
-      }
-      for (const hs of d.hotspots) {
-        const sec = hs.lockedUntilMs ? Math.max(0, Math.ceil((hs.lockedUntilMs - now) / 1000)) : 0;
-        const isLocked = hs.status === 'LOCKED' && sec > 0;
-        const statusKey = hs.status === 'SOLVED' ? 'SOLVED' : isLocked ? `LOCKED_${sec}` : 'AVAIL';
-
-        let item = hotspotMeshes.get(hs.hotspotId);
-        if (!item || item.statusKey !== statusKey) {
-          if (item) scene.remove(item.group);
-          const grp = new THREE.Group();
-          grp.position.set(to3DX(hs.x), 0.1, to3DZ(hs.y));
-          const core = new THREE.Mesh(
-            hs.status === 'SOLVED'
-              ? new THREE.CylinderGeometry(0.62, 0.62, 0.22, 18)
-              : isLocked
-                ? new THREE.BoxGeometry(1.0, 1.1, 1.0)
-                : new THREE.OctahedronGeometry(0.7, 0),
-            new THREE.MeshStandardMaterial({
-              color: hs.status === 'SOLVED' ? '#94A3B8' : isLocked ? '#DC2626' : '#14B8A6',
-              emissive: hs.status === 'SOLVED' ? '#334155' : isLocked ? '#991B1B' : '#0F766E',
-              emissiveIntensity: hs.status === 'SOLVED' ? 0.1 : 0.65,
-              roughness: 0.25,
-              metalness: 0.35,
-            }),
-          );
-          core.position.y = hs.status === 'SOLVED' ? 0.2 : 1.25;
-          core.castShadow = true;
-          grp.add(core);
-          const badge = makeTextSprite(
-            hs.status === 'SOLVED' ? '✓' : isLocked ? `🔒 ${sec}s` : `${hs.questionNumber}`,
-            {
-              bg: hs.status === 'SOLVED' ? '#64748B' : isLocked ? '#B91C1C' : '#0F766E',
-              fg: '#FFFFFF',
-              fontSize: isLocked ? 22 : 28,
-              width: isLocked ? 140 : 72,
-              height: 48,
-            },
-          );
-          badge.position.y = hs.status === 'SOLVED' ? 1.05 : 2.5;
-          grp.add(badge);
-          scene.add(grp);
-          item = { group: grp, core, statusKey, roomId: hs.roomId };
-          hotspotMeshes.set(hs.hotspotId, item);
-        }
-        item.group.visible = readOnlyHost || item.roomId === curRoomId;
-        if (hs.status !== 'SOLVED') {
-          item.core.rotation.y = t * 1.8 + hs.questionNumber;
-          item.core.position.y = 1.2 + Math.sin(t * 3 + hs.questionNumber) * 0.2;
-        }
+      // Suspects turn to whoever approaches
+      for (const n of npcs) {
+        showActor(n, readOnlyHost || n.roomId === room);
+        if (!n.rig.group.visible) continue;
+        const near = !readOnlyHost && Math.hypot(p.x - n.x, p.y - n.y) < 190;
+        n.rig.group.rotation.y = turnTo(n.rig.group.rotation.y, near ? Math.atan2(p.x - n.x, p.y - n.y) : 0, 5, dt);
+        n.rig.update(dt, 0);
       }
 
-      // Sync disguised searchable hiding spots (NO floating golden keys on student screen!)
-      const activeSearchIds = new Set(d.visibleKeySpots.map((k) => k.id));
-      for (const [id, item] of searchMeshes.entries()) {
-        if (!activeSearchIds.has(id)) {
-          scene.remove(item.group);
-          searchMeshes.delete(id);
-        }
+      // Classmates
+      const ids = new Set(d.peers.map((q) => q.id));
+      for (const [id, a] of peerMap) {
+        if (ids.has(id)) continue;
+        dropObject(a.rig.group);
+        dropObject(a.tag);
+        peerMap.delete(id);
       }
-      for (const ks of d.visibleKeySpots) {
-        let item = searchMeshes.get(ks.id);
-        if (!item) {
-          const grp = buildHiddenSearchMesh();
-          grp.position.set(to3DX(ks.x), 0.08, to3DZ(ks.y));
-          scene.add(grp);
-          item = { group: grp, roomId: ks.roomId, x: ks.x, y: ks.y };
-          searchMeshes.set(ks.id, item);
+      for (const q of d.peers) {
+        let a = peerMap.get(q.id);
+        if (!a) {
+          a = addActor(buildCharacter(avatarLook(q.avatarId, 1)), makeLabel(q.displayName.slice(0, 14), 'rgba(16,22,34,.85)', '#fff', readOnlyHost ? 1.1 : 0.5));
+          a.rig.group.position.set(wx(q.x), 0.08, wz(q.y));
+          peerMap.set(q.id, a);
         }
-        item.group.visible = readOnlyHost || item.roomId === curRoomId;
-        const glint = item.group.userData.glint as THREE.Mesh;
-        if (glint) {
-          const dist = Math.hypot(ks.x - playerPosRef.current.x, ks.y - playerPosRef.current.y);
-          // Only show subtle sparkle when player walks close inside the same room!
-          glint.visible = readOnlyHost || (item.roomId === curRoomId && dist < 175);
-          glint.rotation.y = t * 3;
-          glint.position.y = 1.0 + Math.sin(t * 4 + ks.x) * 0.14;
-        }
+        const g = a.rig.group;
+        const mx = wx(q.x) - g.position.x;
+        const mz = wz(q.y) - g.position.z;
+        const dist = Math.hypot(mx, mz);
+        if (dist > 0.08) g.rotation.y = turnTo(g.rotation.y, Math.atan2(mx, mz), 12, dt);
+        const k = 1 - Math.exp(-11 * dt);
+        g.position.x += mx * k;
+        g.position.z += mz * k;
+        g.position.y = damp(g.position.y, groundAt(q.x, q.y), 14, dt);
+        a.rig.update(dt, Math.min(1, dist / 0.9));
+        showActor(a, readOnlyHost || getRoomAtPosition(caseData, q.x, q.y) === room);
       }
 
-      // Camera: tight rotatable close-follow on student screen vs full diorama on Host
-      const desiredPos = new THREE.Vector3();
-      const desiredLook = new THREE.Vector3();
+      // Evidence
+      const hsIds = new Set(d.hotspots.map((h) => h.hotspotId));
+      for (const [id, e] of evidence) {
+        if (hsIds.has(id)) continue;
+        dropObject(e.g);
+        if (e.tag) dropObject(e.tag);
+        evidence.delete(id);
+      }
+      for (const h of d.hotspots) {
+        const sec = h.lockedUntilMs ? Math.max(0, Math.ceil((h.lockedUntilMs - now) / 1000)) : 0;
+        const state = h.status === 'SOLVED' ? 'SOLVED' : sec > 0 ? 'LOCKED' : 'AVAIL';
+        const key = `${state}:${sec}`;
+        let e = evidence.get(h.hotspotId);
+        if (!e || !e.key.startsWith(state)) {
+          if (e) {
+            dropObject(e.g);
+            if (e.tag) dropObject(e.tag);
+          }
+          const g = buildEvidence(h.icon, h.questionNumber, state);
+          const y = surfaceAt(h.x, h.y);
+          g.position.set(wx(h.x), y, wz(h.y));
+          g.scale.setScalar(readOnlyHost ? 2 : 1.15);
+          scene.add(g);
+          e = { g, key: '', tag: null, h: y };
+          evidence.set(h.hotspotId, e);
+        }
+        if (e.key !== key) {
+          e.key = key;
+          if (e.tag) dropObject(e.tag);
+          e.tag = state === 'LOCKED' ? makeLabel(`🔒 ${sec}s`, 'rgba(170,28,28,.95)', '#fff', 0.5) : null;
+          if (e.tag) {
+            e.tag.position.set(e.g.position.x, e.h + 1.6, e.g.position.z);
+            labels.add(e.tag);
+          }
+        }
+        const on = readOnlyHost || h.roomId === room;
+        e.g.visible = on;
+        if (e.tag) e.tag.visible = on;
+        // Marker numbers always face the camera
+        e.g.children[0].rotation.y = d.cameraYaw;
+      }
+
+      // Hiding places
+      const ksIds = new Set(d.visibleKeySpots.map((k) => k.id));
+      for (const [id, c] of chests) {
+        if (ksIds.has(id)) continue;
+        dropObject(c.g);
+        chests.delete(id);
+      }
+      for (const k of d.visibleKeySpots) {
+        let c = chests.get(k.id);
+        if (!c) {
+          const g = buildSearchSpot();
+          const r = rooms.find((q) => q.id === k.roomId);
+          g.position.set(wx(k.x), surfaceAt(k.x, k.y), wz(k.y));
+          if (r) g.rotation.y = k.x < r.x + r.w / 2 ? 0.5 : -0.5;
+          const glint = new THREE.Mesh(glintGeo, glintMat);
+          g.add(glint);
+          scene.add(g);
+          c = { g, glint };
+          chests.set(k.id, c);
+        }
+        c.g.visible = readOnlyHost || k.roomId === room;
+        c.glint.visible = !readOnlyHost && Math.hypot(k.x - p.x, k.y - p.y) < 175;
+        c.glint.position.y = 1.15 + Math.sin(clock * 3.4 + k.x) * 0.08;
+        c.glint.rotation.y = clock * 2.6;
+      }
+
+      deskGlow.opacity = d.eligibleToAccuse ? 0.55 + 0.3 * Math.sin(clock * 3.5) : 0.12;
+      ringMat.opacity = 0.42;
+      if (deskLabel) deskLabel.visible = readOnlyHost || caseData.accusationDesk?.roomId === room;
+
+      // Camera
       if (readOnlyHost) {
-        desiredPos.set(0, 62, 52);
-        desiredLook.set(0, 0, 1);
+        wantPos.set(0, 74, 46);
+        wantLook.set(0, 0, 1);
       } else {
-        const px = playerMesh.position.x;
-        const pz = playerMesh.position.z;
-        const dist = 17.5;
-        desiredPos.set(
-          px + Math.sin(d.cameraYaw) * dist,
-          15.5,
-          pz + Math.cos(d.cameraYaw) * dist,
-        );
-        desiredLook.set(px, 1.1, pz);
+        const g = me!.rig.group.position;
+        const dist = d.closeUp ? 6.6 : 12.5;
+        const high = d.closeUp ? 4.9 : 11;
+        wantPos.set(g.x + Math.sin(d.cameraYaw) * dist, g.y + high, g.z + Math.cos(d.cameraYaw) * dist);
+        wantLook.set(g.x, g.y + (d.closeUp ? 2.0 : 1.3), g.z);
       }
-      camera.position.lerp(desiredPos, 0.1);
-      camLookTarget.lerp(desiredLook, 0.12);
-      camera.lookAt(camLookTarget);
+      const ck = first ? 1 : 1 - Math.exp(-7 * dt);
+      camPos.lerp(wantPos, ck);
+      look.lerp(wantLook, ck);
+      camera.position.copy(camPos);
+      camera.lookAt(look);
 
-      renderer.render(scene, camera);
-      rafId = requestAnimationFrame(animate);
+      // Lower the walls standing between camera and player
+      if (!readOnlyHost) {
+        const sx = Math.sin(d.cameraYaw);
+        const cz = Math.cos(d.cameraYaw);
+        for (const w of wallMeshes) {
+          // Walls facing the camera on the near side drop; side and far walls stay up
+          const toward = w.alongX ? cz : sx;
+          const side = w.alongX ? w.cz - look.z : w.cx - look.x;
+          const hide = Math.abs(toward) > 0.38 && side * Math.sign(toward) > 0;
+          w.sink = first ? (hide ? WALL_H - 0.45 : 0) : damp(w.sink, hide ? WALL_H - 0.45 : 0, 9, dt);
+          w.mesh.position.y = WALL_H / 2 - w.sink;
+        }
+      }
+      first = false;
+
+      if (composer) composer.render(dt);
+      else renderer.render(scene, camera);
+      renderer.autoClear = false;
+      const tone = renderer.toneMapping;
+      renderer.toneMapping = THREE.NoToneMapping;
+      renderer.setRenderTarget(null);
+      renderer.clearDepth();
+      renderer.render(labels, camera);
+      renderer.toneMapping = tone;
+      renderer.autoClear = true;
     };
-
-    rafId = requestAnimationFrame(animate);
+    raf = requestAnimationFrame(frame);
 
     return () => {
-      cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', handleResize);
+      cancelAnimationFrame(raf);
+      observer.disconnect();
+      for (const s of [scene, labels]) {
+        s.traverse((o) => {
+          if (o instanceof THREE.Mesh || o instanceof THREE.Sprite) {
+            o.geometry.dispose();
+            for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+              (m as THREE.MeshStandardMaterial).map?.dispose();
+              m.dispose();
+            }
+          }
+          if (o instanceof THREE.Light) o.dispose();
+        });
+      }
+      disposeMaterials();
+      disposeSurfaces();
+      env.dispose();
+      composer?.dispose();
       renderer.dispose();
+      renderer.forceContextLoss();
+      renderer.domElement.remove();
     };
-  }, [caseData.id, readOnlyHost]);
+  }, [caseData.id, readOnlyHost, quality]);
+
+  // Leaving full screen: the canvas itself holds the box open, so measure again by hand
+  useEffect(() => refitRef.current(), [fill]);
 
   return (
-    <div
-      ref={containerRef}
-      className="w-full overflow-hidden rounded-2xl bg-[#0E1525] select-none"
-      style={{ minHeight: 360 }}
-    />
+    <div className={`relative select-none ${fill ? 'h-full' : ''}`}>
+      <div ref={containerRef} className={`w-full overflow-hidden bg-[#05070b] ${fill ? 'h-full' : 'rounded-2xl'}`} style={{ minHeight: fill ? 0 : 300 }} />
+      {!readOnlyHost && (
+        <div
+          className="absolute inset-0 pointer-events-none"
+          style={{ background: 'radial-gradient(ellipse at 50% 52%, transparent 48%, rgba(3,5,10,.62) 100%)' }}
+        />
+      )}
+    </div>
   );
 }
