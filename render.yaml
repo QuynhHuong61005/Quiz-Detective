@@ -4,8 +4,8 @@ services:
     runtime: node
     plan: free
     region: singapore
-    buildCommand: npm install && npm --prefix client install && npm run build
-    startCommand: npx prisma db push --skip-generate && npm start
+    buildCommand: npm install --include=dev && npm --prefix client install --include=dev && npm run build
+    startCommand: npx prisma db push --skip-generate && npm run db:seed && npm start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
