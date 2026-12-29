@@ -48,7 +48,7 @@ export function Layout({ children, hideNav = false }: { children: React.ReactNod
                 key={l.label}
                 to={l.to}
                 className={({ isActive }) =>
-                  `flex items-center px-3 border-b-4 border-t-4 border-t-transparent transition ${
+                  `flex items-center px-2 lg:px-3 whitespace-nowrap border-b-4 border-t-4 border-t-transparent transition ${
                     isActive ? 'border-b-marker text-white' : 'border-b-transparent text-slate-300 hover:text-white'
                   }`
                 }
@@ -83,10 +83,10 @@ export function Layout({ children, hideNav = false }: { children: React.ReactNod
               <Link
                 to="/auth"
                 aria-label="Giáo viên đăng nhập"
-                className="btn-amber !px-2.5 sm:!px-3 !py-2 text-sm whitespace-nowrap"
+                className="btn-amber !px-2.5 lg:!px-3 !py-2 text-sm whitespace-nowrap"
               >
-                <UserRound className="w-5 h-5 sm:hidden" />
-                <span className="hidden sm:inline">Giáo viên đăng nhập</span>
+                <UserRound className="w-5 h-5 lg:hidden" />
+                <span className="hidden lg:inline">Giáo viên đăng nhập</span>
               </Link>
             )}
           </div>
