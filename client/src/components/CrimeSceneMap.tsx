@@ -48,15 +48,6 @@ const canFullscreen = () => document.fullscreenEnabled === true && 'requestFulls
 const isInstalled = () =>
   window.matchMedia?.('(display-mode: standalone), (display-mode: fullscreen)').matches ||
   (navigator as Navigator & { standalone?: boolean }).standalone === true;
-const TIP_KEY = 'ptt_swipe_tip';
-function tipDismissed() {
-  try {
-    return localStorage.getItem(TIP_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
 /** Phones start light; desktops start at full quality and step down if the frame rate drops */
 function defaultQuality(): GraphicsQuality {
   const touch = window.matchMedia?.('(pointer: coarse)').matches;
@@ -91,6 +82,8 @@ interface CrimeSceneMapProps {
   eligibleToAccuse: boolean;
   readOnlyHost?: boolean;
   paused?: boolean;
+  /** Extra line on the "go full screen to play" cover */
+  gateNote?: string;
   /** Full screen only: status bar, short message and side panel, since the page is covered */
   hud?: React.ReactNode;
   message?: string;
@@ -118,7 +111,8 @@ export function CrimeSceneMap({
   keysHeld,
   eligibleToAccuse,
   readOnlyHost = false,
-  paused = false,
+  paused: pausedByPage = false,
+  gateNote,
   hud,
   message,
   aside,
@@ -141,7 +135,13 @@ export function CrimeSceneMap({
   const [expanded, setExpanded] = useState(false);
   const scrollBeforeRef = useRef<number | null>(null);
   const [barsHidden, setBarsHidden] = useState(false);
-  const [tipOpen, setTipOpen] = useState(() => !canFullscreen() && !isInstalled() && !tipDismissed());
+  const [barsCanHide, setBarsCanHide] = useState(false);
+  const [skipSwipe, setSkipSwipe] = useState(false);
+  // Players only play full screen. On iPhone a second step asks for the swipe that hides Safari's bars.
+  const needsExpand = !readOnlyHost && !expanded;
+  const needsSwipe = !readOnlyHost && expanded && barsCanHide && !barsHidden && !skipSwipe;
+  const gated = needsExpand || needsSwipe;
+  const paused = pausedByPage || gated;
   const [quality, setQuality] = useState<GraphicsQuality>(() => readSavedQuality() ?? defaultQuality());
   const autoQualityRef = useRef(readSavedQuality() === null);
   const pendingMoveRef = useRef(false);
@@ -188,6 +188,7 @@ export function CrimeSceneMap({
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     } else {
       scrollBeforeRef.current = window.scrollY; // read before the map leaves the page flow
+      setSkipSwipe(false);
       setExpanded(true);
       document.documentElement.requestFullscreen?.().catch(() => {});
     }
@@ -209,7 +210,14 @@ export function CrimeSceneMap({
     const probe = document.createElement('div');
     probe.style.cssText = 'position:fixed;top:0;width:0;height:100svh;visibility:hidden;pointer-events:none';
     document.body.appendChild(probe);
-    const measure = () => setBarsHidden(window.innerHeight > probe.offsetHeight + 20);
+    const measure = () => {
+      probe.style.height = '100lvh';
+      const tallest = probe.offsetHeight;
+      probe.style.height = '100svh';
+      const shortest = probe.offsetHeight;
+      setBarsCanHide(viaScroll && tallest > shortest + 20);
+      setBarsHidden(window.innerHeight > shortest + 20);
+    };
     measure();
     window.addEventListener('resize', measure);
     document.addEventListener('fullscreenchange', onChange);
@@ -486,23 +494,23 @@ export function CrimeSceneMap({
           <canvas ref={fallbackCanvasRef} width={960} height={640} className={`w-full block ${expanded ? 'h-full object-contain' : 'h-auto'}`} />
         )}
 
-        {expanded && tipOpen && !barsHidden && !message && (
-          <div className="absolute top-14 inset-x-3 mx-auto max-w-sm z-10 p-3 rounded-xl bg-paper text-navy text-sm shadow-dossier flex items-start gap-3">
-            <p className="flex-1">
-              <strong>Vuốt lên trên khung game</strong> để ẩn thanh địa chỉ. Nếu vẫn còn, mở menu cạnh địa chỉ web rồi chọn “Ẩn thanh
-              công cụ”.
-            </p>
-            <button
-              type="button"
-              className="btn-amber !px-3 !py-1.5 text-sm shrink-0"
-              onClick={() => {
-                setTipOpen(false);
-                try {
-                  localStorage.setItem(TIP_KEY, '1');
-                } catch {}
-              }}
-            >
-              Đã hiểu
+        {needsExpand && (
+          <div className="absolute inset-0 z-20 [@media(max-height:480px)]:fixed [@media(max-height:480px)]:z-40 flex flex-col items-center justify-center gap-4 p-5 text-center text-white bg-navy/55 backdrop-blur-md">
+            <p className="font-display font-bold text-3xl sm:text-4xl leading-tight">Phóng to màn hình để chơi</p>
+            <button type="button" onClick={toggleExpanded} className="btn-amber text-lg !px-7 !py-3.5">
+              <Maximize className="w-6 h-6" /> Phóng to
+            </button>
+            {gateNote && <p className="text-sm font-semibold">{gateNote}</p>}
+          </div>
+        )}
+
+        {/* Touches pass through to the map, so the swipe scrolls the page and Safari folds its bars */}
+        {needsSwipe && (
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 p-4 text-center text-white bg-navy/55 backdrop-blur-md pointer-events-none">
+            <ArrowUp className="w-10 h-10 text-marker motion-safe:animate-bounce" />
+            <p className="font-display font-bold text-3xl leading-tight">Vuốt lên để ẩn thanh địa chỉ</p>
+            <button type="button" onClick={() => setSkipSwipe(true)} className="btn-outline !bg-navy !text-white !border-white/60 text-sm pointer-events-auto">
+              Không ẩn được, chơi luôn
             </button>
           </div>
         )}
@@ -610,7 +618,7 @@ export function CrimeSceneMap({
       </div>
 
       {/* On-screen D-Pad + Contextual Action Button (NO click-to-walk!) */}
-      {!readOnlyHost && (
+      {!readOnlyHost && !gated && (
         <div
           className={
             expanded
