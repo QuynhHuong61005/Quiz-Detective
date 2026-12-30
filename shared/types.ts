@@ -130,6 +130,7 @@ export interface PublicQuestionData {
   prompt: string;
   options: QuestionOption[];
   timeLimitSec: number;
+  expiresAtMs?: number | null;
   isCalculation?: boolean;
   imageUrl?: string | null;
   questionNumber: number;
@@ -240,6 +241,11 @@ export interface ExplorationPeerPos {
   correctCount?: number;
 }
 
+export interface PeersDeltaPayload {
+  updated: ExplorationPeerPos[];
+  removedIds?: string[];
+}
+
 export interface AccusationEvidenceOption {
   id: string;
   label: string;
@@ -291,6 +297,8 @@ export interface PlayerState {
   isStruckOut: boolean;
   magnifierUsed: boolean;
   tabSwitchCount: number;
+  tabPenaltyPoints?: number;
+  culpritId?: string | null;
   accusationSuspectId?: string | null;
   accusationEvidenceId?: string | null;
   accusationCorrect?: boolean | null;
@@ -362,6 +370,7 @@ export interface TabSwitchAlert {
   playerId: string;
   playerName: string;
   count: number;
+  penaltyPoints?: number;
   at: string;
 }
 
@@ -405,6 +414,8 @@ export interface HostRoomSnapshot {
   settings: RoomSettings;
   caseData: DetectiveCaseData;
   culpritId: string;
+  personalizedCulprits?: boolean;
+  hotspots?: ExplorationHotspotState[];
   introStartedAt: number | null;
   explorationEndsAt: number | null;
   currentQuestionIndex: number;

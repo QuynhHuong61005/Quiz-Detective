@@ -11,6 +11,14 @@ import {
   toPlayerCaseData,
 } from '../../../shared/detectiveEngine';
 import {
+  buildCaseScenariosByCulprit,
+  buildDeterministicPermutation,
+  buildNonOverlappingHotspots,
+  pickDeterministicCulpritId,
+  type CulpritScenario,
+} from './roomHelpers';
+import { dbWriteQueue } from './dbWriteQueue';
+import {
   buildExplorationLeaderboard,
   buildLeaderboard,
   buildTeamsFromPlayers,
@@ -71,10 +79,12 @@ export interface ActiveRoom {
   teamDefs: Array<{ id: string; name: string; color: string }>;
   caseData: DetectiveCaseData;
   culpritId: string;
+  culpritScenarios: Map<string, CulpritScenario>;
   suspectStatements: Record<string, string>;
   evidenceOptions: AccusationEvidenceOption[];
   cluesPool: ClueItem[];
   questions: QuestionData[];
+  questionById: Map<string, QuestionData>;
   hotspotAssignments: Array<{ hotspot: MapHotspotDef; questionId: string; questionNumber: number }>;
   introStartedAt: number | null;
   explorationEndsAt: number | null;
@@ -85,6 +95,9 @@ export interface ActiveRoom {
   playerSockets: Map<string, string>;
   playerMagnifierHints: Map<string, MagnifierHint>;
   hotspotOpenedAt: Map<string, number>; // `${participantToken}:${questionId}` -> server time
+  dirtyPeerTokens: Set<string>;
+  peersTickHandle: ReturnType<typeof setInterval> | null;
+  broadcastTimerHandle: ReturnType<typeof setTimeout> | null;
   errorReports: QuestionErrorReportItem[];
   tabAlerts: TabSwitchAlert[];
   joinUrl: string;
@@ -96,6 +109,10 @@ export interface ActiveRoom {
 
 const DEFAULT_TEAM_NAMES = ['Đội Sói Xám', 'Đội Cú Mèo', 'Đội Cáo Đỏ', 'Đội Đại Bàng', 'Đội Sư Tử', 'Đội Báo Đen', 'Đội Cá Heo', 'Đội Hổ Trắng'];
 const LOCK_DURATION_MS = 60_000;
+const PEERS_TICK_MS = 250;
+const BROADCAST_THROTTLE_MS = 350;
+const TAB_SWITCH_PENALTY_POINTS = 50;
+const HOTSPOT_TIMER_GRACE_MS = 1500;
 
 function pickSecretKeyedSpots(caseData: DetectiveCaseData): string[] {
   const spots = [...(caseData.keySpots || [])];
@@ -124,48 +141,198 @@ export function buildHotspotAssignments(
   caseData: DetectiveCaseData,
   questions: QuestionData[],
 ): Array<{ hotspot: MapHotspotDef; questionId: string; questionNumber: number }> {
-  const baseHotspots = caseData.hotspots || [];
-  if (baseHotspots.length === 0) return [];
-  const assignments: Array<{ hotspot: MapHotspotDef; questionId: string; questionNumber: number }> = [];
-
-  for (let i = 0; i < questions.length; i++) {
-    const q = questions[i];
-    const base = baseHotspots[i % baseHotspots.length];
-    const lap = Math.floor(i / baseHotspots.length);
-    const hotspot: MapHotspotDef =
-      lap === 0
-        ? base
-        : {
-            ...base,
-            id: `${base.id}_w${lap}`,
-            label: `${base.label} #${lap + 1}`,
-            x: Math.max(60, Math.min((caseData.mapWidth || 1200) - 60, base.x + (lap % 2 === 0 ? 34 : -34))),
-            y: Math.max(60, Math.min((caseData.mapHeight || 800) - 60, base.y + (lap % 2 === 0 ? -24 : 24))),
-          };
-    assignments.push({ hotspot, questionId: q.id, questionNumber: i + 1 });
-  }
-  return assignments;
+  return buildNonOverlappingHotspots(caseData, questions);
 }
 
 export class RoomManager {
   private rooms = new Map<string, ActiveRoom>();
-  private onChange?: (room: ActiveRoom) => void;
+  private onChange?: (room: ActiveRoom, opts?: { includeStatic?: boolean; onlyHost?: boolean }) => void;
+  private onPlayerState?: (room: ActiveRoom, participantToken: string, includeStatic?: boolean) => void;
   private onPeersChange?: (room: ActiveRoom) => void;
+  private onPeersDelta?: (
+    room: ActiveRoom,
+    hostUpdated: ExplorationPeerPos[],
+    studentUpdated: ExplorationPeerPos[],
+  ) => void;
 
-  setOnChange(cb: (room: ActiveRoom) => void) {
+  setOnChange(cb: (room: ActiveRoom, opts?: { includeStatic?: boolean; onlyHost?: boolean }) => void) {
     this.onChange = cb;
+  }
+
+  setOnPlayerState(cb: (room: ActiveRoom, participantToken: string, includeStatic?: boolean) => void) {
+    this.onPlayerState = cb;
   }
 
   setOnPeersChange(cb: (room: ActiveRoom) => void) {
     this.onPeersChange = cb;
   }
 
-  private emitChange(room: ActiveRoom) {
-    if (this.onChange) this.onChange(room);
+  setOnPeersDelta(
+    cb: (room: ActiveRoom, hostUpdated: ExplorationPeerPos[], studentUpdated: ExplorationPeerPos[]) => void,
+  ) {
+    this.onPeersDelta = cb;
+  }
+
+  private emitChange(
+    room: ActiveRoom,
+    opts?: { immediate?: boolean; playerToken?: string; includeStatic?: boolean },
+  ) {
+    if (opts?.playerToken && this.onPlayerState) {
+      this.onPlayerState(room, opts.playerToken, opts.includeStatic ?? false);
+    }
+
+    const immediate = opts?.immediate ?? room.phase !== 'EXPLORING';
+    if (immediate) {
+      if (room.broadcastTimerHandle) {
+        clearTimeout(room.broadcastTimerHandle);
+        room.broadcastTimerHandle = null;
+      }
+      if (this.onChange) {
+        this.onChange(room, { includeStatic: opts?.includeStatic ?? true });
+      }
+      return;
+    }
+
+    // In EXPLORING mode with 50 players, coalesce rapid state updates into a single
+    // host refresh every BROADCAST_THROTTLE_MS instead of broadcasting 51 full snapshots per answer.
+    if (!room.broadcastTimerHandle) {
+      room.broadcastTimerHandle = setTimeout(() => {
+        room.broadcastTimerHandle = null;
+        if (this.onChange) {
+          this.onChange(room, {
+            includeStatic: false,
+            onlyHost: room.phase === 'EXPLORING' && room.settings.mode === 'INDIVIDUAL',
+          });
+        }
+      }, BROADCAST_THROTTLE_MS);
+    }
   }
 
   private emitPeers(room: ActiveRoom) {
     if (this.onPeersChange) this.onPeersChange(room);
+  }
+
+  private startPeersTick(room: ActiveRoom) {
+    this.stopPeersTick(room);
+    room.peersTickHandle = setInterval(() => {
+      if (room.phase !== 'EXPLORING' || room.paused || room.dirtyPeerTokens.size === 0) return;
+      const tokens = Array.from(room.dirtyPeerTokens);
+      room.dirtyPeerTokens.clear();
+
+      const hostUpdated: ExplorationPeerPos[] = [];
+      const studentUpdated: ExplorationPeerPos[] = [];
+      for (const token of tokens) {
+        const p = room.players.get(token);
+        if (!p || !p.approved) continue;
+        hostUpdated.push(this.toPeerPos(p, false));
+        studentUpdated.push(this.toPeerPos(p, true));
+      }
+      if (hostUpdated.length > 0) {
+        if (this.onPeersDelta) {
+          this.onPeersDelta(room, hostUpdated, studentUpdated);
+        } else {
+          this.emitPeers(room);
+        }
+      }
+    }, PEERS_TICK_MS);
+  }
+
+  private stopPeersTick(room: ActiveRoom) {
+    if (room.peersTickHandle) {
+      clearInterval(room.peersTickHandle);
+      room.peersTickHandle = null;
+    }
+    room.dirtyPeerTokens.clear();
+  }
+
+  private toPeerPos(p: PlayerState, maskedForStudent: boolean): ExplorationPeerPos {
+    if (maskedForStudent) {
+      return {
+        id: p.id,
+        displayName: '',
+        avatarId: p.avatarId,
+        x: p.posX,
+        y: p.posY,
+        teamId: p.teamId,
+      };
+    }
+    return {
+      id: p.id,
+      displayName: p.displayName,
+      avatarId: p.avatarId,
+      x: p.posX,
+      y: p.posY,
+      teamId: p.teamId,
+      finished: Boolean(p.waitingAfterFinish),
+      accusationCorrect: p.accusationCorrect,
+      correctCount: p.correctCount,
+    };
+  }
+
+  private getPlayerMappingSeed(room: ActiveRoom, player: PlayerState): string {
+    return room.settings.mode === 'TEAM' && player.teamId ? `team:${player.teamId}` : `player:${player.id}`;
+  }
+
+  getPlayerHotspotAssignments(
+    room: ActiveRoom,
+    player: PlayerState,
+  ): Array<{ hotspot: MapHotspotDef; question: QuestionData; questionNumber: number }> {
+    const slots = room.hotspotAssignments;
+    if (slots.length === 0 || room.questions.length === 0) return [];
+    const perm = buildDeterministicPermutation(
+      room.roomCode,
+      this.getPlayerMappingSeed(room, player),
+      room.questions.length,
+    );
+    return slots.map((slot, idx) => {
+      const q = room.questions[perm[idx % perm.length]];
+      return {
+        hotspot: slot.hotspot,
+        question: q,
+        questionNumber: idx + 1,
+      };
+    });
+  }
+
+  getPlayerHotspotSlot(
+    room: ActiveRoom,
+    player: PlayerState,
+    hotspotId: string,
+  ): { hotspot: MapHotspotDef; question: QuestionData; questionNumber: number } | null {
+    const idx = room.hotspotAssignments.findIndex((a) => a.hotspot.id === hotspotId);
+    if (idx < 0 || room.questions.length === 0) return null;
+    const perm = buildDeterministicPermutation(
+      room.roomCode,
+      this.getPlayerMappingSeed(room, player),
+      room.questions.length,
+    );
+    const q = room.questions[perm[idx % perm.length]];
+    return {
+      hotspot: room.hotspotAssignments[idx].hotspot,
+      question: q,
+      questionNumber: idx + 1,
+    };
+  }
+
+  getPlayerScenario(room: ActiveRoom, player: PlayerState): CulpritScenario {
+    const cid = player.culpritId || room.culpritId;
+    return (
+      room.culpritScenarios.get(cid) ||
+      room.culpritScenarios.get(room.culpritId) || {
+        culpritId: room.culpritId,
+        suspectStatements: room.suspectStatements,
+        evidenceOptions: room.evidenceOptions,
+        cluesPool: room.cluesPool,
+      }
+    );
+  }
+
+  private getQuestionLimitSec(room: ActiveRoom, q: QuestionData, player?: PlayerState): number {
+    const base =
+      q.timeLimitSec && q.timeLimitSec > 0
+        ? q.timeLimitSec
+        : room.settings.defaultTimeSec + (q.isCalculation ? room.settings.calculationExtraSec : 0);
+    return base + (player?.needsExtraTime ? player.extraTimeSec || 15 : 0);
   }
 
   getRoom(roomCode: string): ActiveRoom | undefined {
@@ -261,10 +428,13 @@ export class RoomManager {
     }
 
     const culprit = pickRandomCulprit(caseData);
-    const suspectStatements = getSuspectStatementsForMatch(caseData, culprit.id);
-    const evidenceOptions = buildAccusationEvidenceOptions(caseData, culprit.id);
-    const cluesPool = generateCaseClues(caseData, culprit.id, questions.length);
+    const culpritScenarios = buildCaseScenariosByCulprit(caseData, questions.length);
+    const defaultScenario = culpritScenarios.get(culprit.id);
+    const suspectStatements = defaultScenario?.suspectStatements ?? getSuspectStatementsForMatch(caseData, culprit.id);
+    const evidenceOptions = defaultScenario?.evidenceOptions ?? buildAccusationEvidenceOptions(caseData, culprit.id);
+    const cluesPool = defaultScenario?.cluesPool ?? generateCaseClues(caseData, culprit.id, questions.length);
     const hotspotAssignments = buildHotspotAssignments(caseData, questions);
+    const questionById = new Map<string, QuestionData>(questions.map((q) => [q.id, q]));
 
     const teamCount = Math.max(2, Math.min(8, params.settings?.teamCount ?? 2));
     const teamDefs = buildTeamDefs(teamCount, params.settings?.teamNames);
@@ -323,10 +493,12 @@ export class RoomManager {
       teamDefs,
       caseData,
       culpritId: culprit.id,
+      culpritScenarios,
       suspectStatements,
       evidenceOptions,
       cluesPool,
       questions,
+      questionById,
       hotspotAssignments,
       introStartedAt: null,
       explorationEndsAt: null,
@@ -337,6 +509,9 @@ export class RoomManager {
       playerSockets: new Map(),
       playerMagnifierHints: new Map(),
       hotspotOpenedAt: new Map(),
+      dirtyPeerTokens: new Set(),
+      peersTickHandle: null,
+      broadcastTimerHandle: null,
       errorReports: [],
       tabAlerts: [],
       joinUrl,
@@ -466,6 +641,11 @@ export class RoomManager {
       },
     });
 
+    const culpritSeed =
+      room.settings.mode === 'TEAM' && assignedTeamId ? `team:${assignedTeamId}` : `player:${dbPart.id}`;
+    const assignedCulpritId =
+      pickDeterministicCulpritId(room.caseData, room.roomCode, culpritSeed) || room.culpritId;
+
     const player: PlayerState = {
       id: dbPart.id,
       participantToken,
@@ -484,6 +664,8 @@ export class RoomManager {
       isStruckOut: false,
       magnifierUsed: false,
       tabSwitchCount: 0,
+      tabPenaltyPoints: 0,
+      culpritId: assignedCulpritId,
       accusationSuspectId: null,
       accusationEvidenceId: null,
       accusationCorrect: null,
@@ -565,7 +747,8 @@ export class RoomManager {
       data: { status: 'EXPLORING' },
     });
     this.scheduleExplorationEnd(room);
-    this.emitChange(room);
+    this.startPeersTick(room);
+    this.emitChange(room, { immediate: true, includeStatic: true });
   }
 
   movePlayer(roomCode: string, participantToken: string, x: number, y: number) {
@@ -574,9 +757,12 @@ export class RoomManager {
     const player = room.players.get(participantToken);
     if (!player || player.waitingAfterFinish) return;
     const next = resolveMapMovement(room.caseData, player.posX, player.posY, x, y);
-    player.posX = Math.round(next.x);
-    player.posY = Math.round(next.y);
-    this.emitPeers(room);
+    const rx = Math.round(next.x);
+    const ry = Math.round(next.y);
+    if (rx === player.posX && ry === player.posY) return;
+    player.posX = rx;
+    player.posY = ry;
+    room.dirtyPeerTokens.add(participantToken);
   }
 
   private getPlayerEffectiveSolvedSet(room: ActiveRoom, player: PlayerState): Set<string> {
@@ -595,7 +781,14 @@ export class RoomManager {
     roomCode: string,
     participantToken: string,
     hotspotId: string,
-  ): { ok: boolean; error?: string; lockedUntilMs?: number; question?: PublicQuestionData; magnifierHint?: MagnifierHint | null } {
+  ): {
+    ok: boolean;
+    error?: string;
+    timedOut?: boolean;
+    lockedUntilMs?: number;
+    question?: PublicQuestionData;
+    magnifierHint?: MagnifierHint | null;
+  } {
     const room = this.getRoom(roomCode);
     if (!room || room.phase !== 'EXPLORING' || room.paused) {
       return { ok: false, error: 'Chưa thể kiểm tra lúc này.' };
@@ -605,29 +798,54 @@ export class RoomManager {
       return { ok: false, error: 'Bạn đã hoàn thành lượt điều tra.' };
     }
 
-    const assigned = room.hotspotAssignments.find((a) => a.hotspot.id === hotspotId);
+    const assigned = this.getPlayerHotspotSlot(room, player, hotspotId);
     if (!assigned) return { ok: false, error: 'Không tìm thấy điểm chứng cứ.' };
+    const q = assigned.question;
 
     const solvedSet = this.getPlayerEffectiveSolvedSet(room, player);
-    if (solvedSet.has(assigned.questionId)) {
+    if (solvedSet.has(q.id)) {
       return { ok: false, error: 'Điểm chứng cứ này đã được giải mã rồi!' };
     }
 
-    const lockedUntil = player.lockedQuestionUntil[assigned.questionId] || 0;
-    if (lockedUntil > Date.now()) {
+    const now = Date.now();
+    const lockedUntil = player.lockedQuestionUntil[q.id] || 0;
+    if (lockedUntil > now) {
       return {
         ok: false,
         error: 'Điểm chứng cứ đang bị khóa 60s! Tìm Chìa khóa ẩn trong phòng để mở ngay hoặc chờ hết giờ.',
         lockedUntilMs: lockedUntil,
       };
     }
-
-    const q = room.questions.find((qq) => qq.id === assigned.questionId);
-    if (!q) return { ok: false, error: 'Câu hỏi không tồn tại.' };
-
-    // The clock starts on the first look, so closing and reopening cannot reset the speed bonus
+    // Previous 60s lock expired naturally: clear lock & stale timer so player gets a fresh countdown
     const openKey = `${participantToken}:${q.id}`;
-    if (!room.hotspotOpenedAt.has(openKey)) room.hotspotOpenedAt.set(openKey, Date.now());
+    if (lockedUntil > 0 && lockedUntil <= now) {
+      delete player.lockedQuestionUntil[q.id];
+      room.hotspotOpenedAt.delete(openKey);
+    }
+
+    const limitSec = this.getQuestionLimitSec(room, q, player);
+    const limitMs = limitSec * 1000;
+
+    // The clock starts on the first look, so closing and reopening cannot reset the timer
+    let openedAt = room.hotspotOpenedAt.get(openKey);
+    if (!openedAt) {
+      openedAt = now;
+      room.hotspotOpenedAt.set(openKey, openedAt);
+    }
+    const expiresAtMs = openedAt + limitMs;
+    if (now >= expiresAtMs) {
+      // Time already ran out while player closed the modal! Lock 60s without adding wrongCount.
+      const nextLock = now + LOCK_DURATION_MS;
+      player.lockedQuestionUntil[q.id] = nextLock;
+      room.hotspotOpenedAt.delete(openKey);
+      this.emitChange(room, { playerToken: participantToken });
+      return {
+        ok: false,
+        timedOut: true,
+        lockedUntilMs: nextLock,
+        error: 'Đã hết thời gian cho câu hỏi này! Điểm chứng cứ bị khóa 60 giây.',
+      };
+    }
 
     const options =
       room.settings.shuffleOptions &&
@@ -644,10 +862,8 @@ export class RoomManager {
         type: q.type,
         prompt: q.prompt,
         options,
-        timeLimitSec:
-          q.timeLimitSec && q.timeLimitSec > 0
-            ? q.timeLimitSec
-            : room.settings.defaultTimeSec + (q.isCalculation ? room.settings.calculationExtraSec : 0),
+        timeLimitSec: limitSec,
+        expiresAtMs,
         isCalculation: q.isCalculation,
         imageUrl: q.imageUrl,
         questionNumber: assigned.questionNumber,
@@ -657,6 +873,37 @@ export class RoomManager {
       },
       magnifierHint,
     };
+  }
+
+  timeoutHotspot(
+    roomCode: string,
+    participantToken: string,
+    hotspotId: string,
+  ): { ok: boolean; lockedUntilMs?: number } {
+    const room = this.getRoom(roomCode);
+    if (!room || room.phase !== 'EXPLORING' || room.paused) return { ok: false };
+    const player = room.players.get(participantToken);
+    if (!player || !player.approved || player.waitingAfterFinish) return { ok: false };
+    const assigned = this.getPlayerHotspotSlot(room, player, hotspotId);
+    if (!assigned) return { ok: false };
+    const q = assigned.question;
+    const solvedSet = this.getPlayerEffectiveSolvedSet(room, player);
+    if (solvedSet.has(q.id)) return { ok: false };
+
+    const openKey = `${participantToken}:${q.id}`;
+    const openedAt = room.hotspotOpenedAt.get(openKey);
+    const limitMs = this.getQuestionLimitSec(room, q, player) * 1000;
+    const now = Date.now();
+    // Verify the timer genuinely elapsed (small 500ms tolerance)
+    if (openedAt && now + 500 < openedAt + limitMs) {
+      return { ok: false };
+    }
+
+    const lockedUntilMs = now + LOCK_DURATION_MS;
+    player.lockedQuestionUntil[q.id] = lockedUntilMs;
+    room.hotspotOpenedAt.delete(openKey);
+    this.emitChange(room, { playerToken: participantToken });
+    return { ok: true, lockedUntilMs };
   }
 
   useMagnifierForQuestion(roomCode: string, participantToken: string, questionId?: string): MagnifierHint {
@@ -693,6 +940,7 @@ export class RoomManager {
   ): Promise<{
     ok: boolean;
     error?: string;
+    timedOut?: boolean;
     isCorrect?: boolean;
     pointsEarned?: number;
     speedBonus?: number;
@@ -709,10 +957,9 @@ export class RoomManager {
       return { ok: false, error: 'Không thể gửi câu trả lời.' };
     }
 
-    const assigned = room.hotspotAssignments.find((a) => a.hotspot.id === hotspotId);
+    const assigned = this.getPlayerHotspotSlot(room, player, hotspotId);
     if (!assigned) return { ok: false, error: 'Không tìm thấy điểm chứng cứ.' };
-    const q = room.questions.find((qq) => qq.id === assigned.questionId);
-    if (!q) return { ok: false, error: 'Không tìm thấy câu hỏi.' };
+    const q = assigned.question;
 
     const solvedSet = this.getPlayerEffectiveSolvedSet(room, player);
     if (solvedSet.has(q.id)) {
@@ -725,14 +972,24 @@ export class RoomManager {
       return { ok: false, error: 'Điểm chứng cứ đang bị khóa!', lockedUntilMs: lockUntil };
     }
 
-    const isCorrect = gradeAnswer(q, answer);
-    const limitMs =
-      (q.timeLimitSec && q.timeLimitSec > 0
-        ? q.timeLimitSec
-        : room.settings.defaultTimeSec + (q.isCalculation ? room.settings.calculationExtraSec : 0)) * 1000;
-    // Trust the server clock; the client value only covers a server restart
+    const limitMs = this.getQuestionLimitSec(room, q, player) * 1000;
     const openKey = `${participantToken}:${q.id}`;
     const openedAt = room.hotspotOpenedAt.get(openKey);
+    if (openedAt && now > openedAt + limitMs + HOTSPOT_TIMER_GRACE_MS) {
+      // Hard per-question timer expired: lock 60s without counting as wrongCount
+      const lockedUntilMs = now + LOCK_DURATION_MS;
+      player.lockedQuestionUntil[q.id] = lockedUntilMs;
+      room.hotspotOpenedAt.delete(openKey);
+      this.emitChange(room, { playerToken: participantToken });
+      return {
+        ok: false,
+        timedOut: true,
+        lockedUntilMs,
+        error: 'Đã hết giờ trả lời! Điểm chứng cứ bị khóa 60 giây.',
+      };
+    }
+
+    const isCorrect = gradeAnswer(q, answer);
     const elapsed = openedAt ? now - openedAt : Number(responseTimeMs) || 5000;
     const safeResp = Math.max(300, Math.min(elapsed, limitMs * 3));
     room.hotspotOpenedAt.delete(openKey);
@@ -744,6 +1001,7 @@ export class RoomManager {
     );
 
     const usedMagnifier = room.playerMagnifierHints.has(`${participantToken}:${q.id}`);
+    const scenario = this.getPlayerScenario(room, player);
     let unlockedClue: ClueItem | null = null;
     let lockedUntilMs: number | undefined;
 
@@ -755,7 +1013,7 @@ export class RoomManager {
       }
       delete player.lockedQuestionUntil[q.id];
 
-      const nextClue = room.cluesPool[player.correctCount - 1];
+      const nextClue = scenario.cluesPool[player.correctCount - 1];
       if (nextClue && !player.clueIds.includes(nextClue.id)) {
         player.clueIds.push(nextClue.id);
         unlockedClue = nextClue;
@@ -789,51 +1047,35 @@ export class RoomManager {
     if (existingIdx >= 0) player.answers[existingIdx] = rec;
     else player.answers.push(rec);
 
-    await prisma.$transaction([
-      prisma.participantAnswer.upsert({
-        where: { participantId_questionId: { participantId: player.id, questionId: q.id } },
-        update: {
-          submittedAnswer: answer as any,
-          isCorrect,
-          responseTimeMs: safeResp,
-          pointsEarned,
-          speedBonus,
-          clueIdUnlocked: unlockedClue?.id ?? null,
-          usedMagnifier,
-        },
-        create: {
-          sessionId: room.sessionId,
-          participantId: player.id,
-          questionId: q.id,
-          submittedAnswer: answer as any,
-          isCorrect,
-          responseTimeMs: safeResp,
-          pointsEarned,
-          speedBonus,
-          clueIdUnlocked: unlockedClue?.id ?? null,
-          usedMagnifier,
-        },
-      }),
-      prisma.sessionParticipant.update({
-        where: { id: player.id },
-        data: {
-          score: player.score,
-          correctCount: player.correctCount,
-          wrongCount: player.wrongCount,
-          totalResponseTimeMs: player.totalResponseTimeMs,
-          isStruckOut: player.isStruckOut,
-          clueIds: player.clueIds as any,
-        },
-      }),
-    ]);
+    // Queue batched DB write so student gets an instant response on Render Free
+    dbWriteQueue.enqueueAnswer({
+      sessionId: room.sessionId,
+      participantId: player.id,
+      questionId: q.id,
+      submittedAnswer: answer as any,
+      isCorrect,
+      responseTimeMs: safeResp,
+      pointsEarned,
+      speedBonus,
+      clueIdUnlocked: unlockedClue?.id ?? null,
+      usedMagnifier,
+    });
+    dbWriteQueue.enqueueParticipant(room.sessionId, player.id, {
+      score: player.score,
+      correctCount: player.correctCount,
+      wrongCount: player.wrongCount,
+      totalResponseTimeMs: player.totalResponseTimeMs,
+      isStruckOut: player.isStruckOut,
+      clueIds: player.clueIds as any,
+    });
 
-    this.emitChange(room);
+    this.emitChange(room, { playerToken: participantToken });
     return {
       ok: true,
       isCorrect,
       pointsEarned,
       speedBonus,
-      explanation: isCorrect ? q.explanation : undefined, // Never leak answer on wrong!
+      explanation: undefined, // Anti-cheat: hide explanation during EXPLORING; shown at FINISHED!
       unlockedClue,
       lockedUntilMs,
     };
@@ -886,7 +1128,7 @@ export class RoomManager {
       player.keyedSpotIds = Array.from(new Set([...(player.keyedSpotIds || []), respawn.id]));
     }
 
-    this.emitChange(room);
+    this.emitChange(room, { playerToken: participantToken });
     return {
       ok: true,
       foundKey,
@@ -908,17 +1150,20 @@ export class RoomManager {
     if (!player) return { ok: false, error: 'Không tìm thấy người chơi.' };
     if (player.keysHeld <= 0) return { ok: false, error: 'Bạn chưa có Chìa khóa! Hãy tìm chìa vàng ẩn trong các phòng.' };
 
-    const assigned = room.hotspotAssignments.find((a) => a.hotspot.id === hotspotId);
+    const assigned = this.getPlayerHotspotSlot(room, player, hotspotId);
     if (!assigned) return { ok: false, error: 'Không tìm thấy điểm chứng cứ.' };
+    const qId = assigned.question.id;
 
-    if ((player.lockedQuestionUntil[assigned.questionId] || 0) <= Date.now()) {
-      delete player.lockedQuestionUntil[assigned.questionId];
+    if ((player.lockedQuestionUntil[qId] || 0) <= Date.now()) {
+      delete player.lockedQuestionUntil[qId];
+      room.hotspotOpenedAt.delete(`${participantToken}:${qId}`);
       return { ok: true, keysHeld: player.keysHeld }; // lock already expired: keep the key
     }
 
     player.keysHeld -= 1;
-    delete player.lockedQuestionUntil[assigned.questionId];
-    this.emitChange(room);
+    delete player.lockedQuestionUntil[qId];
+    room.hotspotOpenedAt.delete(`${participantToken}:${qId}`);
+    this.emitChange(room, { playerToken: participantToken });
     return { ok: true, keysHeld: player.keysHeld };
   }
 
@@ -941,8 +1186,9 @@ export class RoomManager {
       };
     }
 
-    const culpritCorrect = suspectId === room.culpritId;
-    const evidenceCorrect = evidenceId === `ev_${room.culpritId}`;
+    const scenario = this.getPlayerScenario(room, player);
+    const culpritCorrect = suspectId === scenario.culpritId;
+    const evidenceCorrect = evidenceId === `ev_${scenario.culpritId}`;
     const isCorrect = culpritCorrect && evidenceCorrect;
     const now = Date.now();
 
@@ -966,15 +1212,12 @@ export class RoomManager {
     const myRank = lb.find((e) => e.id === player.id)?.rank ?? 1;
     player.rank = myRank;
 
-    await prisma.sessionParticipant.update({
-      where: { id: player.id },
-      data: {
-        accusationSuspectId: suspectId,
-        accusationCorrect: isCorrect,
-        accusationBonus: player.accusationBonus,
-        score: player.score,
-        finalRank: myRank,
-      },
+    dbWriteQueue.enqueueParticipant(room.sessionId, player.id, {
+      accusationSuspectId: suspectId,
+      accusationCorrect: isCorrect,
+      accusationBonus: player.accusationBonus,
+      score: player.score,
+      finalRank: myRank,
     });
 
     // If every connected approved player finished accusing, auto-finish game!
@@ -984,7 +1227,7 @@ export class RoomManager {
       return { accepted: true, isCorrect, culpritCorrect, evidenceCorrect, rank: myRank };
     }
 
-    this.emitChange(room);
+    this.emitChange(room, { playerToken: participantToken });
     return { accepted: true, isCorrect, culpritCorrect, evidenceCorrect, rank: myRank };
   }
 
@@ -1071,7 +1314,7 @@ export class RoomManager {
       }
       room.pauseRemainingMs = null;
     }
-    this.emitChange(room);
+    this.emitChange(room, { immediate: true, includeStatic: false });
   }
 
   addTimeAll(roomCode: string, seconds = 15) {
@@ -1084,7 +1327,7 @@ export class RoomManager {
         room.explorationEndsAt = (room.explorationEndsAt ?? Date.now()) + ms;
         this.scheduleExplorationEnd(room);
       }
-      this.emitChange(room);
+      this.emitChange(room, { immediate: true, includeStatic: false });
       return;
     }
     if (room.phase !== 'QUESTION') return;
@@ -1173,7 +1416,7 @@ export class RoomManager {
         room.players.delete(token);
         room.playerSockets.delete(token);
         await prisma.sessionParticipant.delete({ where: { id: p.id } }).catch(() => {});
-        this.emitChange(room);
+        this.emitChange(room, { immediate: true, includeStatic: false });
         return sockId;
       }
     }
@@ -1211,12 +1454,13 @@ export class RoomManager {
     );
 
     const usedMagnifier = room.playerMagnifierHints.has(`${participantToken}:${q.id}`);
+    const scenario = this.getPlayerScenario(room, player);
     let clueIdUnlocked: string | null = null;
     if (isCorrect) {
       player.correctCount += 1;
       player.score += pointsEarned;
       if (!player.solvedQuestionIds.includes(q.id)) player.solvedQuestionIds.push(q.id);
-      const nextClue = room.cluesPool[player.correctCount - 1];
+      const nextClue = scenario.cluesPool[player.correctCount - 1];
       if (nextClue && !player.clueIds.includes(nextClue.id)) {
         player.clueIds.push(nextClue.id);
         clueIdUnlocked = nextClue.id;
@@ -1241,43 +1485,26 @@ export class RoomManager {
       answeredAt: new Date(now).toISOString(),
     });
 
-    await prisma.$transaction([
-      prisma.participantAnswer.upsert({
-        where: { participantId_questionId: { participantId: player.id, questionId: q.id } },
-        update: {
-          submittedAnswer: answer as any,
-          isCorrect,
-          responseTimeMs,
-          pointsEarned,
-          speedBonus,
-          clueIdUnlocked,
-          usedMagnifier,
-        },
-        create: {
-          sessionId: room.sessionId,
-          participantId: player.id,
-          questionId: q.id,
-          submittedAnswer: answer as any,
-          isCorrect,
-          responseTimeMs,
-          pointsEarned,
-          speedBonus,
-          clueIdUnlocked,
-          usedMagnifier,
-        },
-      }),
-      prisma.sessionParticipant.update({
-        where: { id: player.id },
-        data: {
-          score: player.score,
-          correctCount: player.correctCount,
-          wrongCount: player.wrongCount,
-          totalResponseTimeMs: player.totalResponseTimeMs,
-          isStruckOut: player.isStruckOut,
-          clueIds: player.clueIds as any,
-        },
-      }),
-    ]);
+    dbWriteQueue.enqueueAnswer({
+      sessionId: room.sessionId,
+      participantId: player.id,
+      questionId: q.id,
+      submittedAnswer: answer as any,
+      isCorrect,
+      responseTimeMs,
+      pointsEarned,
+      speedBonus,
+      clueIdUnlocked,
+      usedMagnifier,
+    });
+    dbWriteQueue.enqueueParticipant(room.sessionId, player.id, {
+      score: player.score,
+      correctCount: player.correctCount,
+      wrongCount: player.wrongCount,
+      totalResponseTimeMs: player.totalResponseTimeMs,
+      isStruckOut: player.isStruckOut,
+      clueIds: player.clueIds as any,
+    });
 
     const activeApproved = Array.from(room.players.values()).filter((p) => p.approved && p.connected);
     const allAnswered = activeApproved.length > 0 && activeApproved.every((p) => p.hasAnsweredCurrent);
@@ -1286,28 +1513,43 @@ export class RoomManager {
       return { accepted: true, earlyReveal: true };
     }
 
-    this.emitChange(room);
+    this.emitChange(room, { playerToken: participantToken });
     return { accepted: true };
   }
 
-  async recordTabSwitch(roomCode: string, participantToken: string) {
+  recordTabSwitch(
+    roomCode: string,
+    participantToken: string,
+  ): { count: number; penaltyPoints: number; score: number } | null {
     const room = this.getRoom(roomCode);
-    if (!room || room.phase === 'LOBBY' || room.phase === 'FINISHED') return;
+    if (!room || room.phase === 'LOBBY' || room.phase === 'FINISHED') return null;
     const player = room.players.get(participantToken);
-    if (!player) return;
+    if (!player || player.waitingAfterFinish) return null;
+
     player.tabSwitchCount += 1;
+    let penaltyPoints = 0;
+    if (player.tabSwitchCount >= 2) {
+      penaltyPoints = TAB_SWITCH_PENALTY_POINTS;
+      player.score = Math.max(0, player.score - penaltyPoints);
+      player.tabPenaltyPoints = (player.tabPenaltyPoints || 0) + penaltyPoints;
+    }
+
     room.tabAlerts.unshift({
       id: `tab_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       playerId: player.id,
       playerName: player.displayName,
       count: player.tabSwitchCount,
+      penaltyPoints,
       at: new Date().toISOString(),
     });
     if (room.tabAlerts.length > 50) room.tabAlerts.length = 50;
-    prisma.sessionParticipant
-      .update({ where: { id: player.id }, data: { tabSwitchCount: player.tabSwitchCount } })
-      .catch(() => {});
-    this.emitChange(room);
+
+    dbWriteQueue.enqueueParticipant(room.sessionId, player.id, {
+      tabSwitchCount: player.tabSwitchCount,
+      score: player.score,
+    });
+    this.emitChange(room, { playerToken: participantToken });
+    return { count: player.tabSwitchCount, penaltyPoints, score: player.score };
   }
 
   async reportQuestionError(
@@ -1387,6 +1629,8 @@ export class RoomManager {
       players: Array.from(room.players.values()),
       cluesPool: room.cluesPool,
       culpritId: room.culpritId,
+      getPlayerCulpritId: (p) => this.getPlayerScenario(room, p).culpritId,
+      getPlayerCluesPool: (p) => this.getPlayerScenario(room, p).cluesPool,
       maxMistakes: room.settings.maxMistakes,
       defaultTimeSec: room.settings.defaultTimeSec,
       calculationExtraSec: room.settings.calculationExtraSec,
@@ -1396,23 +1640,20 @@ export class RoomManager {
 
     for (const rp of regraded.players) {
       room.players.set(rp.participantToken, rp);
-      await prisma.sessionParticipant.update({
-        where: { id: rp.id },
-        data: {
-          score: rp.score,
-          correctCount: rp.correctCount,
-          wrongCount: rp.wrongCount,
-          isStruckOut: rp.isStruckOut,
-          clueIds: rp.clueIds as any,
-          accusationCorrect: rp.accusationCorrect,
-          accusationBonus: rp.accusationBonus,
-          finalRank: rp.rank ?? null,
-        },
+      dbWriteQueue.enqueueParticipant(room.sessionId, rp.id, {
+        score: rp.score,
+        correctCount: rp.correctCount,
+        wrongCount: rp.wrongCount,
+        isStruckOut: rp.isStruckOut,
+        clueIds: rp.clueIds as any,
+        accusationCorrect: rp.accusationCorrect,
+        accusationBonus: rp.accusationBonus,
+        finalRank: rp.rank ?? null,
       });
     }
 
     room.lastRegradedMessage = `Giáo viên đã sửa đáp án câu ${qIdx + 1} và chấm lại toàn bộ bảng điểm.`;
-    this.emitChange(room);
+    this.emitChange(room, { immediate: true, includeStatic: false });
   }
 
   async startAccusation(roomCode: string) {
@@ -1440,8 +1681,9 @@ export class RoomManager {
     const eligible = isEligibleToAccuse(player.correctCount, room.questions.length);
     if (!eligible) return { accepted: false };
 
-    const culpritCorrect = suspectId === room.culpritId;
-    const evidenceCorrect = evidenceId ? evidenceId === `ev_${room.culpritId}` : true;
+    const scenario = this.getPlayerScenario(room, player);
+    const culpritCorrect = suspectId === scenario.culpritId;
+    const evidenceCorrect = evidenceId ? evidenceId === `ev_${scenario.culpritId}` : true;
     const isCorrect = culpritCorrect && evidenceCorrect;
 
     player.accusationSuspectId = suspectId;
@@ -1456,17 +1698,14 @@ export class RoomManager {
       player.accusationBonus = 0;
     }
 
-    await prisma.sessionParticipant.update({
-      where: { id: player.id },
-      data: {
-        accusationSuspectId: suspectId,
-        accusationCorrect: isCorrect,
-        accusationBonus: player.accusationBonus,
-        score: player.score,
-      },
+    dbWriteQueue.enqueueParticipant(room.sessionId, player.id, {
+      accusationSuspectId: suspectId,
+      accusationCorrect: isCorrect,
+      accusationBonus: player.accusationBonus,
+      score: player.score,
     });
 
-    this.emitChange(room);
+    this.emitChange(room, { playerToken: participantToken });
     return { accepted: true, isCorrect };
   }
 
@@ -1474,7 +1713,15 @@ export class RoomManager {
     const room = this.getRoom(roomCode);
     if (!room) return;
     this.clearTimer(room);
+    this.stopPeersTick(room);
+    if (room.broadcastTimerHandle) {
+      clearTimeout(room.broadcastTimerHandle);
+      room.broadcastTimerHandle = null;
+    }
     room.phase = 'FINISHED';
+
+    // Drain any queued background writes first so DB reflects all answers/scores
+    await dbWriteQueue.flush(room.sessionId);
 
     const playersArr = Array.from(room.players.values());
     const teams = buildTeamsFromPlayers(playersArr, room.teamDefs);
@@ -1488,19 +1735,22 @@ export class RoomManager {
       if (p) p.rank = entry.rank;
     });
 
-    for (const p of playersArr) {
-      let gamesPlayedBefore = 0;
-      let previousAvgAccuracy: number | null = null;
-      let profile = null;
+    // Prefetch all detective profiles in ONE query instead of 50 sequential findUnique calls
+    const codes = Array.from(
+      new Set(playersArr.map((p) => p.detectiveCode).filter((c): c is string => Boolean(c))),
+    );
+    const profiles =
+      codes.length > 0
+        ? await prisma.detectiveProfile.findMany({ where: { code: { in: codes } } })
+        : [];
+    const profileByCode = new Map(profiles.map((prof) => [prof.code, prof]));
 
-      if (p.detectiveCode) {
-        profile = await prisma.detectiveProfile.findUnique({ where: { code: p.detectiveCode } });
-        if (profile) {
-          gamesPlayedBefore = profile.gamesPlayed;
-          previousAvgAccuracy =
-            profile.totalAnswered > 0 ? profile.totalCorrect / profile.totalAnswered : null;
-        }
-      }
+    const dbTasks: Array<() => Promise<unknown>> = [];
+    for (const p of playersArr) {
+      const profile = p.detectiveCode ? profileByCode.get(p.detectiveCode) ?? null : null;
+      const gamesPlayedBefore = profile ? profile.gamesPlayed : 0;
+      const previousAvgAccuracy =
+        profile && profile.totalAnswered > 0 ? profile.totalCorrect / profile.totalAnswered : null;
 
       const fastest = p.answers
         .filter((a) => a.isCorrect)
@@ -1527,48 +1777,60 @@ export class RoomManager {
         const prevCodes = Array.isArray(profile.badges) ? (profile.badges as string[]) : [];
         const merged = Array.from(new Set([...prevCodes, ...badges.map((b) => b.code)]));
 
-        await prisma.detectiveProfile.update({
-          where: { id: profile.id },
-          data: {
-            xp: newXp,
-            rankTitle: rankInfo.title,
-            gamesPlayed: { increment: 1 },
-            casesSolved: { increment: p.accusationCorrect ? 1 : 0 },
-            totalCorrect: { increment: p.correctCount },
-            totalAnswered: { increment: room.questions.length },
-            badges: merged,
-          },
-        });
+        dbTasks.push(() =>
+          prisma.detectiveProfile.update({
+            where: { id: profile.id },
+            data: {
+              xp: newXp,
+              rankTitle: rankInfo.title,
+              gamesPlayed: { increment: 1 },
+              casesSolved: { increment: p.accusationCorrect ? 1 : 0 },
+              totalCorrect: { increment: p.correctCount },
+              totalAnswered: { increment: room.questions.length },
+              badges: merged,
+            },
+          }),
+        );
       }
 
-      await prisma.sessionParticipant.update({
-        where: { id: p.id },
-        data: { finalRank: p.rank ?? null },
-      });
+      dbTasks.push(() =>
+        prisma.sessionParticipant.update({
+          where: { id: p.id },
+          data: {
+            score: p.score,
+            finalRank: p.rank ?? null,
+          },
+        }),
+      );
     }
+
+    // Run final DB updates in small bounded batches (max 5 concurrent) for Render Free Postgres
+    let idx = 0;
+    const workers = Array.from({ length: Math.min(5, dbTasks.length) }, async () => {
+      while (idx < dbTasks.length) {
+        const cur = idx++;
+        try {
+          await dbTasks[cur]();
+        } catch (err: any) {
+          console.error('[finishGame] DB update error:', err?.message || err);
+        }
+      }
+    });
+    await Promise.all(workers);
 
     await prisma.gameSession.update({
       where: { id: room.sessionId },
       data: { status: 'FINISHED', finishedAt: new Date() },
     });
 
-    this.emitChange(room);
+    this.emitChange(room, { immediate: true, includeStatic: true });
   }
 
-  getPeers(room: ActiveRoom): ExplorationPeerPos[] {
+  getPeers(room: ActiveRoom, maskedForStudent = false): ExplorationPeerPos[] {
+    const hideIdentity = maskedForStudent && room.phase === 'EXPLORING';
     return Array.from(room.players.values())
       .filter((p) => p.approved)
-      .map((p) => ({
-        id: p.id,
-        displayName: p.displayName,
-        avatarId: p.avatarId,
-        x: p.posX,
-        y: p.posY,
-        teamId: p.teamId,
-        finished: Boolean(p.waitingAfterFinish),
-        accusationCorrect: p.accusationCorrect,
-        correctCount: p.correctCount,
-      }));
+      .map((p) => this.toPeerPos(p, hideIdentity));
   }
 
   buildHostSnapshot(room: ActiveRoom): HostRoomSnapshot {
@@ -1628,6 +1890,19 @@ export class RoomManager {
     const solvedCount = playersArr.filter((p) => p.accusationCorrect === true).length;
     const culprit = room.caseData.suspects.find((s) => s.id === room.culpritId) as Suspect;
 
+    const hostHotspots: ExplorationHotspotState[] = room.hotspotAssignments.map((a) => ({
+      hotspotId: a.hotspot.id,
+      label: a.hotspot.label,
+      roomId: a.hotspot.roomId,
+      x: a.hotspot.x,
+      y: a.hotspot.y,
+      icon: a.hotspot.icon,
+      questionId: a.questionId,
+      questionNumber: a.questionNumber,
+      status: 'AVAILABLE',
+      lockedUntilMs: null,
+    }));
+
     return {
       roomCode: room.roomCode,
       sessionId: room.sessionId,
@@ -1639,6 +1914,8 @@ export class RoomManager {
       settings: room.settings,
       caseData: room.caseData,
       culpritId: room.culpritId,
+      personalizedCulprits: true,
+      hotspots: hostHotspots,
       introStartedAt: room.introStartedAt,
       explorationEndsAt:
         room.phase === 'EXPLORING' && room.paused
@@ -1679,18 +1956,25 @@ export class RoomManager {
     };
   }
 
-  buildPlayerSnapshot(room: ActiveRoom, participantToken: string): PlayerRoomSnapshot | null {
+  buildPlayerSnapshot(
+    room: ActiveRoom,
+    participantToken: string,
+    opts?: { includeStatic?: boolean },
+  ): PlayerRoomSnapshot | null {
     const player = room.players.get(participantToken);
     if (!player) return null;
 
+    const includeStatic = opts?.includeStatic ?? true;
     const now = Date.now();
     const playersArr = Array.from(room.players.values());
     const teams = buildTeamsFromPlayers(playersArr, room.teamDefs);
+    const isExploring = room.phase === 'EXPLORING';
     const leaderboard =
       room.settings.gameFormat === 'EXPLORATION'
         ? buildExplorationLeaderboard(playersArr, room.settings.mode, teams)
         : buildLeaderboard(playersArr, room.settings.mode, teams);
-    const top5 = leaderboard.slice(0, 5);
+    // Anti-cheat: hide Top 5 leaderboard from students during active EXPLORING phase
+    const top5 = isExploring ? [] : leaderboard.slice(0, 5);
 
     const indivLb =
       room.settings.gameFormat === 'EXPLORATION'
@@ -1698,6 +1982,7 @@ export class RoomManager {
         : buildLeaderboard(playersArr, 'INDIVIDUAL', teams);
     const myRank = indivLb.find((e) => e.id === player.id)?.rank ?? 1;
 
+    const scenario = this.getPlayerScenario(room, player);
     const clueIdSet = new Set<string>(player.clueIds);
     let teamName: string | null = null;
     if (room.settings.mode === 'TEAM' && player.teamId) {
@@ -1707,12 +1992,14 @@ export class RoomManager {
         for (const cid of myTeam.clueIds) clueIdSet.add(cid);
       }
     }
-    const unlockedClues = room.cluesPool.filter((c) => clueIdSet.has(c.id));
+    const unlockedClues = scenario.cluesPool.filter((c) => clueIdSet.has(c.id));
     const solvedSet = this.getPlayerEffectiveSolvedSet(room, player);
 
-    const hotspots: ExplorationHotspotState[] = room.hotspotAssignments.map((a) => {
-      const lockUntil = player.lockedQuestionUntil[a.questionId] || 0;
-      const isSolved = solvedSet.has(a.questionId);
+    const playerSlots = this.getPlayerHotspotAssignments(room, player);
+    const hotspots: ExplorationHotspotState[] = playerSlots.map((a) => {
+      const qId = a.question.id;
+      const lockUntil = player.lockedQuestionUntil[qId] || 0;
+      const isSolved = solvedSet.has(qId);
       const isLocked = !isSolved && lockUntil > now;
       return {
         hotspotId: a.hotspot.id,
@@ -1721,7 +2008,7 @@ export class RoomManager {
         x: a.hotspot.x,
         y: a.hotspot.y,
         icon: a.hotspot.icon,
-        questionId: a.questionId,
+        questionId: qId,
         questionNumber: a.questionNumber,
         status: isSolved ? 'SOLVED' : isLocked ? 'LOCKED' : 'AVAILABLE',
         lockedUntilMs: isLocked ? lockUntil : null,
@@ -1770,7 +2057,7 @@ export class RoomManager {
     let revealResult: PlayerRoomSnapshot['revealResult'];
     if (room.phase === 'REVEAL' && q) {
       const unlockedClue = currentAnswer?.clueIdUnlocked
-        ? room.cluesPool.find((c) => c.id === currentAnswer.clueIdUnlocked) ?? null
+        ? scenario.cluesPool.find((c) => c.id === currentAnswer.clueIdUnlocked) ?? null
         : null;
       revealResult = {
         isCorrect: Boolean(currentAnswer?.isCorrect),
@@ -1802,11 +2089,13 @@ export class RoomManager {
         })
         .filter((x): x is NonNullable<typeof x> => x !== null);
 
-      const culprit = room.caseData.suspects.find((s) => s.id === room.culpritId) as Suspect;
+      const playerCulprit =
+        (room.caseData.suspects.find((s) => s.id === scenario.culpritId) as Suspect | undefined) ??
+        (room.caseData.suspects.find((s) => s.id === room.culpritId) as Suspect);
       culpritReveal = {
-        culprit,
-        correctEvidenceLabel: culprit.contradictionLabel,
-        resolutionText: buildResolutionText(room.caseData, culprit),
+        culprit: playerCulprit,
+        correctEvidenceLabel: playerCulprit.contradictionLabel,
+        resolutionText: buildResolutionText(room.caseData, playerCulprit),
         solvedCount: playersArr.filter((p) => p.accusationCorrect === true).length,
         totalPlayers: playersArr.length,
       };
@@ -1814,7 +2103,7 @@ export class RoomManager {
 
     const magnifierHint = q ? room.playerMagnifierHints.get(`${participantToken}:${q.id}`) ?? null : null;
 
-    return {
+    const snapshot: PlayerRoomSnapshot = {
       roomCode: room.roomCode,
       quizTitle: room.quizTitle,
       phase: room.phase,
@@ -1822,17 +2111,17 @@ export class RoomManager {
       paused: room.paused,
       mode: room.settings.mode,
       maxMistakes: room.settings.maxMistakes,
-      caseData: toPlayerCaseData(room.caseData),
+      caseData: includeStatic ? toPlayerCaseData(room.caseData) : (undefined as any),
       introStartedAt: room.introStartedAt,
       explorationEndsAt:
         room.phase === 'EXPLORING' && room.paused
           ? now + (room.pauseRemainingMs ?? 60000)
           : room.explorationEndsAt,
-      suspectStatements: room.suspectStatements,
-      evidenceOptions: room.evidenceOptions,
+      suspectStatements: includeStatic ? scenario.suspectStatements : (undefined as any),
+      evidenceOptions: includeStatic ? scenario.evidenceOptions : (undefined as any),
       hotspots,
       visibleKeySpots,
-      peers: this.getPeers(room).filter((p) => p.id !== player.id),
+      peers: this.getPeers(room, true).filter((p) => p.id !== player.id),
       currentQuestionIndex: room.currentQuestionIndex,
       totalQuestions: room.questions.length,
       questionEndsAt: baseEnd,
@@ -1880,6 +2169,7 @@ export class RoomManager {
       magnifierHint,
       regradedMessage: room.lastRegradedMessage,
     };
+    return snapshot;
   }
 }
 

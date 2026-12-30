@@ -21,6 +21,7 @@ import type {
   ExplorationPeerPos,
   MagnifierHint,
   MapKeySpotDef,
+  PeersDeltaPayload,
   PlayerRoomSnapshot,
   PublicQuestionData,
   Suspect,
@@ -75,14 +76,17 @@ export function PlayRoomPage() {
 
   // 2D Exploration modals & toast
   const [activeHotspot, setActiveHotspot] = useState<{ hs: ExplorationHotspotState; question: PublicQuestionData; openedAt: number } | null>(null);
-  const [hotspotFeedback, setHotspotFeedback] = useState<{ isCorrect: boolean; pointsEarned?: number; explanation?: string; clueText?: string; lockedSec?: number } | null>(null);
+  const [hotspotTimeLeft, setHotspotTimeLeft] = useState<number | null>(null);
+  const [hotspotFeedback, setHotspotFeedback] = useState<{ isCorrect: boolean; timedOut?: boolean; pointsEarned?: number; explanation?: string; clueText?: string; lockedSec?: number } | null>(null);
   const [showAccuseModal, setShowAccuseModal] = useState(false);
   const [talkSuspect, setTalkSuspect] = useState<Suspect | null>(null);
   const [toast, setToast] = useState<string>('');
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showToast = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(''), 3200);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(''), 4000);
   };
 
   useEffect(() => {
@@ -129,34 +133,54 @@ export function PlayRoomPage() {
 
     socket.on('room:player_state', (next: PlayerRoomSnapshot) => {
       setSnap((prev) => {
-        if (prev?.phase !== 'REVEAL' && next.phase === 'REVEAL' && next.revealResult) {
+        const merged: PlayerRoomSnapshot = {
+          ...next,
+          caseData: next.caseData ?? prev?.caseData!,
+          suspectStatements: next.suspectStatements ?? prev?.suspectStatements ?? {},
+          evidenceOptions: next.evidenceOptions ?? prev?.evidenceOptions ?? [],
+        };
+        if (prev?.phase !== 'REVEAL' && merged.phase === 'REVEAL' && merged.revealResult) {
           playTone(
-            next.revealResult.isCorrect
-              ? next.revealResult.unlockedClue
+            merged.revealResult.isCorrect
+              ? merged.revealResult.unlockedClue
                 ? 'clue'
                 : 'correct'
               : 'wrong',
             soundEnabled,
           );
         }
-        if (prev?.phase !== 'FINISHED' && next.phase === 'FINISHED') {
-          playTone(next.me.accusationCorrect ? 'win' : 'wrong', soundEnabled);
+        if (prev?.phase !== 'FINISHED' && merged.phase === 'FINISHED') {
+          playTone(merged.me.accusationCorrect ? 'win' : 'wrong', soundEnabled);
           setActiveHotspot(null);
           setShowAccuseModal(false);
         }
-        if (prev?.currentQuestion?.id !== next.currentQuestion?.id) {
+        if (prev?.currentQuestion?.id !== merged.currentQuestion?.id) {
           setReportSent(false);
-          setMagnifierHint(next.magnifierHint || null);
-        } else if (next.magnifierHint) {
-          setMagnifierHint(next.magnifierHint);
+          setMagnifierHint(merged.magnifierHint || null);
+        } else if (merged.magnifierHint) {
+          setMagnifierHint(merged.magnifierHint);
         }
-        return next;
+        return merged;
       });
-      setLivePeers(next.peers || []);
+      if (next.peers) setLivePeers(next.peers);
     });
 
     socket.on('room:peers', (payload: { peers: ExplorationPeerPos[] }) => {
       setLivePeers(payload?.peers || []);
+    });
+
+    socket.on('room:peers_delta', (payload: PeersDeltaPayload) => {
+      if (!payload?.updated?.length && !payload?.removedIds?.length) return;
+      setLivePeers((prev) => {
+        const byId = new Map(prev.map((p) => [p.id, p]));
+        for (const p of payload.updated || []) {
+          byId.set(p.id, p);
+        }
+        for (const rid of payload.removedIds || []) {
+          byId.delete(rid);
+        }
+        return Array.from(byId.values());
+      });
     });
 
     socket.on('player:kicked', (payload: { message: string }) => {
@@ -170,16 +194,88 @@ export function PlayRoomPage() {
     };
   }, [code, soundEnabled]);
 
+  // Anti-cheat: detect tab switch AND window blur (split-screen/Alt-Tab) with a 3s grace period
   useEffect(() => {
-    if (!snap || snap.phase === 'LOBBY' || snap.phase === 'FINISHED') return;
+    if (!snap || snap.phase === 'LOBBY' || snap.phase === 'FINISHED' || snap.me.waitingAfterFinish) return;
+    let leaveTimer: ReturnType<typeof setTimeout> | null = null;
+    let reportedForCurrentLeave = false;
+
+    const triggerLeave = () => {
+      if (!participantToken || leaveTimer || reportedForCurrentLeave) return;
+      leaveTimer = setTimeout(() => {
+        leaveTimer = null;
+        reportedForCurrentLeave = true;
+        socketRef.current?.emit(
+          'player:tab_switch',
+          { roomCode: code, participantToken },
+          (res: any) => {
+            if (!res?.ok) return;
+            if (res.penaltyPoints > 0) {
+              showToast(`⚠️ Rời màn hình lần ${res.count}! Bị trừ ${res.penaltyPoints} điểm.`);
+            } else {
+              showToast(`⚠️ Cảnh báo rời màn hình lần ${res.count}! Lần sau rời quá 3 giây sẽ bị trừ 50 điểm.`);
+            }
+          },
+        );
+      }, 3000);
+    };
+
+    const cancelLeave = () => {
+      if (leaveTimer) {
+        clearTimeout(leaveTimer);
+        leaveTimer = null;
+      }
+      reportedForCurrentLeave = false;
+    };
+
     const onVisibility = () => {
-      if (document.hidden && participantToken) {
-        socketRef.current?.emit('player:tab_switch', { roomCode: code, participantToken });
+      if (document.hidden) triggerLeave();
+      else cancelLeave();
+    };
+    const onBlur = () => triggerLeave();
+    const onFocus = () => cancelLeave();
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      cancelLeave();
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [snap?.phase, snap?.me.waitingAfterFinish, participantToken, code]);
+
+  // Hard per-question countdown timer in EXPLORING hotspot modal
+  useEffect(() => {
+    if (!activeHotspot || hotspotFeedback || !activeHotspot.question.expiresAtMs) {
+      setHotspotTimeLeft(null);
+      return;
+    }
+    const expiresAt = activeHotspot.question.expiresAtMs;
+    let timedOutEmitted = false;
+    const tick = () => {
+      const rem = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+      setHotspotTimeLeft(rem);
+      if (rem <= 0 && !timedOutEmitted) {
+        timedOutEmitted = true;
+        socketRef.current?.emit(
+          'player:timeout_hotspot',
+          { roomCode: code, participantToken, hotspotId: activeHotspot.hs.hotspotId },
+          () => {},
+        );
+        playTone('wrong', soundEnabled);
+        setHotspotFeedback({
+          isCorrect: false,
+          timedOut: true,
+          lockedSec: 60,
+        });
       }
     };
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [snap?.phase, participantToken, code]);
+    tick();
+    const t = setInterval(tick, 250);
+    return () => clearInterval(t);
+  }, [activeHotspot, hotspotFeedback, code, participantToken, soundEnabled]);
 
   // Nothing should cover the result when the teacher ends the game
   useEffect(() => {
@@ -269,7 +365,12 @@ export function PlayRoomPage() {
       },
       (res: any) => {
         if (!res?.ok) {
-          showToast(res?.error || 'Không thể gửi câu trả lời.');
+          if (res?.timedOut) {
+            playTone('wrong', soundEnabled);
+            setHotspotFeedback({ isCorrect: false, timedOut: true, lockedSec: 60 });
+          } else {
+            showToast(res?.error || 'Không thể gửi câu trả lời.');
+          }
           return;
         }
         if (res.isCorrect) {
@@ -547,10 +648,12 @@ export function PlayRoomPage() {
       <div className="max-w-5xl mx-auto px-3 py-4 space-y-4">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <span className="text-xs font-bold text-slate-600">
-            Hạng hiện tại: <strong className="text-navy">#{snap.me.rank}/{snap.me.totalPlayers}</strong>
+            {snap.phase !== 'EXPLORING' && (
+              <>Hạng hiện tại: <strong className="text-navy">#{snap.me.rank}/{snap.me.totalPlayers}</strong></>
+            )}
             {snap.phase === 'EXPLORING' && (
-              <span className="ml-2 text-clue">
-                • Cần ≥{needToAccuse} câu đúng để buộc tội
+              <span className="text-clue">
+                🎯 Cần ≥{needToAccuse} câu đúng để buộc tội (đã giải {solvedCount}/{snap.totalQuestions})
               </span>
             )}
           </span>
@@ -683,7 +786,12 @@ export function PlayRoomPage() {
 
         {/* CLASSIC QUESTION PHASE */}
         {snap.me.approved && snap.phase === 'QUESTION' && snap.currentQuestion && (
-          <div className="dossier-card p-4 sm:p-6 bg-paper space-y-4">
+          <div
+            className="dossier-card p-4 sm:p-6 bg-paper space-y-4 select-none"
+            onCopy={(e) => e.preventDefault()}
+            onCut={(e) => e.preventDefault()}
+            onContextMenu={(e) => e.preventDefault()}
+          >
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="stamp-badge bg-navy text-white border-navy">
                 Câu {snap.currentQuestion.questionNumber}/{snap.currentQuestion.totalQuestions}
@@ -864,15 +972,25 @@ export function PlayRoomPage() {
         )}
       </div>
 
-      {/* Hotspot Question Modal */}
+      {/* Hotspot Question Modal (anti-copy + server-enforced per-question timer) */}
       {activeHotspot && (
-        <div className="fixed inset-0 z-50 bg-navy/70 backdrop-blur-sm flex items-center justify-center p-3">
+        <div
+          className="fixed inset-0 z-50 bg-navy/70 backdrop-blur-sm flex items-center justify-center p-3 select-none"
+          onCopy={(e) => e.preventDefault()}
+          onCut={(e) => e.preventDefault()}
+          onContextMenu={(e) => e.preventDefault()}
+        >
           <div className="dossier-card w-full max-w-2xl max-h-[90vh] overflow-y-auto p-5 bg-paper space-y-4">
             <div className="flex items-start justify-between gap-2">
-              <div>
+              <div className="flex items-center gap-2 flex-wrap">
                 <span className="stamp-badge bg-clue-light text-clue border-clue/30">
                   Chứng cứ #{activeHotspot.hs.questionNumber} • {activeHotspot.hs.label}
                 </span>
+                {hotspotTimeLeft !== null && !hotspotFeedback && (
+                  <span className={`inline-flex items-center gap-1 text-sm font-black px-2.5 py-0.5 rounded-xl tabular-nums ${hotspotTimeLeft <= 5 ? 'bg-stamp text-white animate-pulse' : 'bg-amberx-light text-amber-900'}`}>
+                    <Clock className="w-4 h-4" /> {hotspotTimeLeft}s
+                  </span>
+                )}
               </div>
               <button
                 type="button"
@@ -896,22 +1014,26 @@ export function PlayRoomPage() {
                   {hotspotFeedback.isCorrect ? <CheckCircle2 className="w-6 h-6 text-clue" /> : <Lock className="w-6 h-6 text-stamp" />}
                   {hotspotFeedback.isCorrect
                     ? `Chính xác! +${hotspotFeedback.pointsEarned}đ`
-                    : `Sai rồi! Điểm này bị khóa ${hotspotFeedback.lockedSec}s`}
+                    : hotspotFeedback.timedOut
+                      ? `Hết giờ! Điểm này bị khóa ${hotspotFeedback.lockedSec}s`
+                      : `Sai rồi! Điểm này bị khóa ${hotspotFeedback.lockedSec}s`}
                 </div>
                 {hotspotFeedback.isCorrect ? (
                   <>
-                    {hotspotFeedback.explanation && (
-                      <p className="text-sm text-slate-700"><strong>Giải thích:</strong> <MathText text={hotspotFeedback.explanation} /></p>
-                    )}
                     {hotspotFeedback.clueText && (
                       <div className="p-3 rounded-xl bg-amberx-light border border-amberx/50 text-sm font-bold text-amber-950">
                         🔎 Manh mối mới: {hotspotFeedback.clueText}
                       </div>
                     )}
+                    <p className="text-xs text-slate-600">
+                      Lời giải chi tiết sẽ được mở sau khi kết thúc ván chơi để đảm bảo công bằng.
+                    </p>
                   </>
                 ) : (
                   <p className="text-sm font-semibold text-red-900">
-                    Đáp án đúng sẽ được giữ bí mật! Hãy đi tìm <strong>Chìa khóa vàng 🔑</strong> ẩn trong các phòng mang quay lại để mở khóa ngay (hoặc chờ đủ 60 giây).
+                    {hotspotFeedback.timedOut
+                      ? 'Bạn không bị cộng lỗi sai! Hãy tìm Chìa khóa vàng 🔑 để mở ngay hoặc chờ hết 60 giây rồi làm lại.'
+                      : 'Đáp án đúng sẽ được giữ bí mật! Hãy đi tìm Chìa khóa vàng 🔑 ẩn trong các phòng mang quay lại để mở khóa ngay (hoặc chờ đủ 60 giây).'}
                   </p>
                 )}
                 <button

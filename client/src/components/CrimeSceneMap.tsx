@@ -333,7 +333,7 @@ export function CrimeSceneMap({
           setMiniPos(resolved);
           setCurRoomId(getRoomAtPosition(caseData, resolved.x, resolved.y));
 
-          if (ts - lastEmitRef.current > 85) {
+          if (ts - lastEmitRef.current > 180) {
             lastEmitRef.current = ts;
             pendingMoveRef.current = false;
             onMove(resolved.x, resolved.y);

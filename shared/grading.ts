@@ -469,6 +469,8 @@ export function regradeSessionTimeline(params: {
   players: PlayerState[];
   cluesPool: ClueItem[];
   culpritId: string;
+  getPlayerCulpritId?: (p: PlayerState) => string;
+  getPlayerCluesPool?: (p: PlayerState) => ClueItem[];
   maxMistakes: number;
   defaultTimeSec: number;
   calculationExtraSec: number;
@@ -479,6 +481,8 @@ export function regradeSessionTimeline(params: {
     questions,
     cluesPool,
     culpritId,
+    getPlayerCulpritId,
+    getPlayerCluesPool,
     maxMistakes,
     defaultTimeSec,
     calculationExtraSec,
@@ -490,6 +494,8 @@ export function regradeSessionTimeline(params: {
   questions.forEach((q, idx) => qIndexMap.set(q.id, idx));
 
   const updatedPlayers: PlayerState[] = params.players.map((p) => {
+    const playerCulpritId = getPlayerCulpritId ? getPlayerCulpritId(p) : (p.culpritId || culpritId);
+    const playerCluesPool = getPlayerCluesPool ? getPlayerCluesPool(p) : cluesPool;
     const answerByQId = new Map<string, AnswerRecord>();
     for (const a of p.answers) {
       answerByQId.set(a.questionId, a);
@@ -526,8 +532,8 @@ export function regradeSessionTimeline(params: {
       if (isCorrect) {
         correctCount += 1;
         score += pointsEarned;
-        if (cluesPool.length > 0) {
-          const nextClue = cluesPool[correctCount - 1];
+        if (playerCluesPool.length > 0) {
+          const nextClue = playerCluesPool[correctCount - 1];
           if (nextClue && !clueIds.includes(nextClue.id)) {
             clueIds.push(nextClue.id);
             clueIdUnlocked = nextClue.id;
@@ -557,7 +563,9 @@ export function regradeSessionTimeline(params: {
     if (p.accusationSuspectId) {
       const eligible = isEligibleToAccuse(correctCount, questions.length);
       if (eligible) {
-        accusationCorrect = p.accusationSuspectId === culpritId;
+        const culpritOk = p.accusationSuspectId === playerCulpritId;
+        const evOk = p.accusationEvidenceId ? p.accusationEvidenceId === `ev_${playerCulpritId}` : true;
+        accusationCorrect = culpritOk && evOk;
         if (accusationCorrect && !isStruckOut) {
           accusationBonus = 200;
           score += accusationBonus;
@@ -565,6 +573,10 @@ export function regradeSessionTimeline(params: {
       } else {
         accusationCorrect = null;
       }
+    }
+
+    if (p.tabPenaltyPoints && p.tabPenaltyPoints > 0) {
+      score = Math.max(0, score - p.tabPenaltyPoints);
     }
 
     const lastAns = newAnswers.length > 0 ? newAnswers[newAnswers.length - 1] : undefined;

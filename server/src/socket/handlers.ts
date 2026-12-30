@@ -2,25 +2,56 @@ import type { Server, Socket } from 'socket.io';
 import { roomManager, type ActiveRoom } from '../services/roomManager';
 
 export function registerSocketHandlers(io: Server) {
-  function broadcastRoom(room: ActiveRoom) {
+  function broadcastRoom(room: ActiveRoom, opts?: { includeStatic?: boolean; onlyHost?: boolean }) {
     if (room.hostSocketId) {
       io.to(room.hostSocketId).emit('room:host_state', roomManager.buildHostSnapshot(room));
     }
+    if (opts?.onlyHost) return;
+    const includeStatic = opts?.includeStatic ?? true;
     for (const [token, sockId] of room.playerSockets.entries()) {
-      const snap = roomManager.buildPlayerSnapshot(room, token);
+      const snap = roomManager.buildPlayerSnapshot(room, token, { includeStatic });
       if (snap) {
         io.to(sockId).emit('room:player_state', snap);
       }
     }
   }
 
+  function sendPlayerState(room: ActiveRoom, participantToken: string, includeStatic = false) {
+    const sockId = room.playerSockets.get(participantToken);
+    if (!sockId) return;
+    const snap = roomManager.buildPlayerSnapshot(room, participantToken, { includeStatic });
+    if (snap) {
+      io.to(sockId).emit('room:player_state', snap);
+    }
+  }
+
   function broadcastPeers(room: ActiveRoom) {
-    const peers = roomManager.getPeers(room);
-    io.to(`room:${room.roomCode}`).emit('room:peers', { peers });
+    if (room.hostSocketId) {
+      io.to(room.hostSocketId).emit('room:peers', { peers: roomManager.getPeers(room, false) });
+    }
+    const studentPeers = roomManager.getPeers(room, true);
+    for (const sockId of room.playerSockets.values()) {
+      io.to(sockId).emit('room:peers', { peers: studentPeers });
+    }
+  }
+
+  function broadcastPeersDelta(
+    room: ActiveRoom,
+    hostUpdated: ReturnType<typeof roomManager.getPeers>,
+    studentUpdated: ReturnType<typeof roomManager.getPeers>,
+  ) {
+    if (room.hostSocketId) {
+      io.to(room.hostSocketId).emit('room:peers_delta', { updated: hostUpdated });
+    }
+    if (studentUpdated.length > 0) {
+      io.to(`room:${room.roomCode}:students`).emit('room:peers_delta', { updated: studentUpdated });
+    }
   }
 
   roomManager.setOnChange(broadcastRoom);
+  roomManager.setOnPlayerState(sendPlayerState);
   roomManager.setOnPeersChange(broadcastPeers);
+  roomManager.setOnPeersDelta(broadcastPeersDelta);
 
   io.on('connection', (socket: Socket) => {
     socket.on('host:attach', (payload: { roomCode: string; hostToken: string }, cb) => {
@@ -58,9 +89,10 @@ export function registerSocketHandlers(io: Server) {
             socketId: socket.id,
           });
           socket.join(`room:${room.roomCode}`);
+          socket.join(`room:${room.roomCode}:students`);
           socket.data.roomCode = room.roomCode;
           socket.data.participantToken = player.participantToken;
-          const snapshot = roomManager.buildPlayerSnapshot(room, player.participantToken);
+          const snapshot = roomManager.buildPlayerSnapshot(room, player.participantToken, { includeStatic: true });
           cb?.({ ok: true, reconnected, participantToken: player.participantToken, snapshot });
         } catch (err: any) {
           cb?.({ ok: false, error: err?.message || 'Không thể vào phòng chơi.' });
@@ -178,6 +210,15 @@ export function registerSocketHandlers(io: Server) {
       }
     });
 
+    socket.on('player:timeout_hotspot', (payload, cb) => {
+      const res = roomManager.timeoutHotspot(
+        payload.roomCode,
+        payload.participantToken,
+        payload.hotspotId,
+      );
+      cb?.(res);
+    });
+
     socket.on('player:collect_key', (payload, cb) => {
       const res = roomManager.collectKey(
         payload.roomCode,
@@ -237,9 +278,10 @@ export function registerSocketHandlers(io: Server) {
       }
     });
 
-    socket.on('player:tab_switch', (payload) => {
+    socket.on('player:tab_switch', (payload, cb) => {
       if (payload?.roomCode && payload?.participantToken) {
-        roomManager.recordTabSwitch(payload.roomCode, payload.participantToken);
+        const result = roomManager.recordTabSwitch(payload.roomCode, payload.participantToken);
+        cb?.(result ? { ok: true, ...result } : { ok: false });
       }
     });
 

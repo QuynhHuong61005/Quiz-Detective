@@ -19,7 +19,7 @@ import {
   ShieldAlert,
   Copy,
 } from 'lucide-react';
-import type { ExplorationPeerPos, HostRoomSnapshot, QuestionOption } from '@shared/types';
+import type { ExplorationPeerPos, HostRoomSnapshot, PeersDeltaPayload, QuestionOption } from '@shared/types';
 import { MathText } from '../components/MathText';
 import { SuspectAvatar } from '../components/SuspectAvatar';
 import { AccessibilityBar } from '../components/AccessibilityBar';
@@ -76,6 +76,15 @@ export function HostRoomPage() {
     });
     socket.on('room:peers', (payload: { peers: ExplorationPeerPos[] }) => {
       setLivePeers(payload?.peers || []);
+    });
+    socket.on('room:peers_delta', (payload: PeersDeltaPayload) => {
+      if (!payload?.updated?.length && !payload?.removedIds?.length) return;
+      setLivePeers((prev) => {
+        const byId = new Map(prev.map((p) => [p.id, p]));
+        for (const p of payload.updated || []) byId.set(p.id, p);
+        for (const rid of payload.removedIds || []) byId.delete(rid);
+        return Array.from(byId.values());
+      });
     });
 
     return () => {
@@ -188,9 +197,12 @@ export function HostRoomPage() {
               </div>
             )}
             {snap.tabAlerts.length > 0 && (
-              <div className="dossier-card p-3.5 bg-amberx-light/70 !border-amberx flex items-center gap-2 text-xs font-bold text-amber-950">
-                <ShieldAlert className="w-5 h-5 text-amberx shrink-0" />
-                <span>Chuyển tab: <strong>{snap.tabAlerts[0].playerName}</strong> ({snap.tabAlerts[0].count} lần)</span>
+              <div className={`dossier-card p-3.5 flex items-center gap-2 text-xs font-bold ${snap.tabAlerts[0].penaltyPoints ? 'bg-stamp-light/70 !border-stamp text-stamp' : 'bg-amberx-light/70 !border-amberx text-amber-950'}`}>
+                <ShieldAlert className={`w-5 h-5 shrink-0 ${snap.tabAlerts[0].penaltyPoints ? 'text-stamp' : 'text-amberx'}`} />
+                <span>
+                  Rời màn hình: <strong>{snap.tabAlerts[0].playerName}</strong> ({snap.tabAlerts[0].count} lần
+                  {snap.tabAlerts[0].penaltyPoints ? ` • -${snap.tabAlerts[0].penaltyPoints}đ` : ''})
+                </span>
               </div>
             )}
           </div>
@@ -328,18 +340,22 @@ export function HostRoomPage() {
 
               <CrimeSceneMap
                 caseData={snap.caseData}
-                hotspots={(snap.caseData.hotspots || []).slice(0, snap.totalQuestions).map((h, i) => ({
-                  hotspotId: h.id,
-                  label: h.label,
-                  roomId: h.roomId,
-                  x: h.x,
-                  y: h.y,
-                  icon: h.icon,
-                  questionId: snap.questionSummaries[i]?.id || h.id,
-                  questionNumber: i + 1,
-                  status: 'AVAILABLE',
-                  lockedUntilMs: null,
-                }))}
+                hotspots={
+                  snap.hotspots && snap.hotspots.length > 0
+                    ? snap.hotspots
+                    : (snap.caseData.hotspots || []).slice(0, snap.totalQuestions).map((h, i) => ({
+                        hotspotId: h.id,
+                        label: h.label,
+                        roomId: h.roomId,
+                        x: h.x,
+                        y: h.y,
+                        icon: h.icon,
+                        questionId: snap.questionSummaries[i]?.id || h.id,
+                        questionNumber: i + 1,
+                        status: 'AVAILABLE',
+                        lockedUntilMs: null,
+                      }))
+                }
                 visibleKeySpots={snap.caseData.keySpots || []}
                 peers={livePeers}
                 myX={0}
@@ -472,16 +488,28 @@ export function HostRoomPage() {
         {snap.phase === 'FINISHED' && culprit && (
           <div className="space-y-6">
             <div className="dossier-card p-7 bg-navy text-white flex items-center gap-6 flex-wrap">
-              <SuspectAvatar suspect={culprit} size={96} />
+              {!snap.personalizedCulprits && <SuspectAvatar suspect={culprit} size={96} />}
               <div className="space-y-1.5 flex-1 min-w-[240px]">
                 <span className="text-xs font-bold text-marker">
-                  Lời giải vụ án • {snap.accusationSummary?.solvedCount ?? 0} thám tử phá đúng
+                  {snap.personalizedCulprits
+                    ? `Kịch bản thủ phạm cá nhân hóa • ${snap.accusationSummary?.solvedCount ?? 0}/${snap.players.length} thám tử phá án đúng`
+                    : `Lời giải vụ án • ${snap.accusationSummary?.solvedCount ?? 0} thám tử phá đúng`}
                 </span>
-                <h2 className="font-display font-black text-3xl">Thủ phạm: {culprit.name}</h2>
-                {culprit.contradictionLabel && (
+                <h2 className="font-display font-black text-3xl">
+                  {snap.personalizedCulprits
+                    ? `Tổng kết vụ án: ${snap.caseData.title}`
+                    : `Thủ phạm: ${culprit.name}`}
+                </h2>
+                {!snap.personalizedCulprits && culprit.contradictionLabel && (
                   <p className="text-xs text-red-200 font-bold">Mâu thuẫn vạch trần: {culprit.contradictionLabel}</p>
                 )}
-                <p className="text-sm text-slate-200">{snap.resolutionText}</p>
+                <p className="text-sm text-slate-200">
+                  {snap.personalizedCulprits
+                    ? snap.settings.mode === 'TEAM'
+                      ? 'Mỗi đội được giao một kịch bản thủ phạm và bộ manh mối riêng để chống nhắc bài. Mỗi học sinh đang xem lời kết vụ án của riêng đội mình.'
+                      : 'Mỗi học sinh được giao một kịch bản thủ phạm và bộ manh mối riêng để chống nhắc bài. Mỗi em đang xem lời kết vụ án của riêng mình trên màn hình.'
+                    : snap.resolutionText}
+                </p>
               </div>
               {!snap.isQuickHost && (
                 <Link to="/reports" className="btn-amber">

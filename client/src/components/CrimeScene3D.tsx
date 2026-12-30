@@ -413,22 +413,24 @@ export function CrimeScene3D(props: CrimeScene3DProps) {
     // ---------- People ----------
     const SKIN = ['#e0ac86', '#d59d76', '#c98f68', '#e6b896'];
     const HAIR = ['#1b1410', '#2a1c14', '#3a2a20', '#0f0d0d', '#6d6a68'];
-    interface Actor { rig: CharacterRig; tag: THREE.Sprite; tagY: number }
-    const addActor = (rig: CharacterRig, tag: THREE.Sprite, tagY = 3.5): Actor => {
+    interface Actor { rig: CharacterRig; tag: THREE.Sprite | null; tagY: number }
+    const addActor = (rig: CharacterRig, tag: THREE.Sprite | null, tagY = 3.5): Actor => {
       const shade = blob(1.0, 0.85);
       shade.position.y = 0.085;
       rig.group.add(shade);
       scene.add(rig.group);
-      labels.add(tag);
+      if (tag) labels.add(tag);
       return { rig, tag, tagY };
     };
     const showActor = (a: Actor, on: boolean) => {
       a.rig.group.visible = on;
-      a.tag.visible = on;
-      a.tag.position.copy(a.rig.group.position);
-      a.tag.position.y += a.tagY;
-      const base = (a.tag.userData.scale ??= a.tag.scale.clone()) as THREE.Vector3;
-      a.tag.scale.copy(base).multiplyScalar(live.current.closeUp ? 0.55 : 1);
+      if (a.tag) {
+        a.tag.visible = on;
+        a.tag.position.copy(a.rig.group.position);
+        a.tag.position.y += a.tagY;
+        const base = (a.tag.userData.scale ??= a.tag.scale.clone()) as THREE.Vector3;
+        a.tag.scale.copy(base).multiplyScalar(live.current.closeUp ? 0.55 : 1);
+      }
     };
     const dropObject = (o: THREE.Object3D) => {
       o.removeFromParent();
@@ -578,7 +580,7 @@ export function CrimeScene3D(props: CrimeScene3DProps) {
         me.rig.update(dt, Math.min(1, speed / 220));
         facing = g.rotation.y;
         showActor(me, true);
-        me.tag.visible = !d.closeUp;
+        if (me.tag) me.tag.visible = !d.closeUp;
       }
 
       // Room lighting follows the player
@@ -626,13 +628,16 @@ export function CrimeScene3D(props: CrimeScene3DProps) {
       for (const [id, a] of peerMap) {
         if (ids.has(id)) continue;
         dropObject(a.rig.group);
-        dropObject(a.tag);
+        if (a.tag) dropObject(a.tag);
         peerMap.delete(id);
       }
       for (const q of d.peers) {
         let a = peerMap.get(q.id);
         if (!a) {
-          a = addActor(buildCharacter(avatarLook(q.avatarId, 1)), makeLabel(q.displayName.slice(0, 14), 'rgba(16,22,34,.85)', '#fff', readOnlyHost ? 1.1 : 0.5));
+          const peerLabel = q.displayName?.trim()
+            ? makeLabel(q.displayName.slice(0, 14), 'rgba(16,22,34,.85)', '#fff', readOnlyHost ? 1.1 : 0.5)
+            : null;
+          a = addActor(buildCharacter(avatarLook(q.avatarId, 1)), peerLabel);
           a.rig.group.position.set(wx(q.x), 0.08, wz(q.y));
           peerMap.set(q.id, a);
         }
